@@ -1118,7 +1118,7 @@ describe('auth log activation lock', function () use ($activation_outcomes) {
 		expect(audit_auth_test_activate($outcome))->toBe($error)
 			->and($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toBe($state)
 			->and(audit_auth_test_named_locks())->toBe([])
-			->and($GLOBALS['__test_processes']['registered'])->toBe([['audit', 'auth_log_activation', 0, getmypid(), 300]])
+			->and($GLOBALS['__test_processes']['registered'])->toBe([['audit', 'auth_log_activation', 0, getmypid(), 30]])
 			->and(audit_test_task_releases())->toBe([[41, 'audit', 'auth_log_activation', 0]]);
 	})->with($activation_outcomes);
 

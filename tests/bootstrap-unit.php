@@ -117,7 +117,7 @@ function audit_test_reset_db_mocks() {
 }
 
 /**
- * Stands in for Cacti 1.2.32's cluster-safe process registry and puts
+ * Stands in for a host-aware, cluster-safe process registry and puts
  * audit_task_lock() on a fake clock that advances by each pause. The winning
  * insert reports row id 41.
  *
@@ -129,6 +129,7 @@ function audit_test_reset_db_mocks() {
 function audit_test_task_registry(array $results = [true]): void {
 	$GLOBALS['__test_processes']['results']    = $results;
 	$GLOBALS['audit_task_registry_ensure']     = fn () => true;
+	$GLOBALS['audit_task_registry_hostname']   = fn () => 'poller-a';
 	$GLOBALS['audit_task_lock_clock']          = function (int $usec): float {
 		if ($usec > 0) {
 			$GLOBALS['__test_processes']['paused'][] = $usec;

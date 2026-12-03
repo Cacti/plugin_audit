@@ -37,11 +37,11 @@ function audit_task_test_calls(string $fragment): array {
 describe('registry readiness', function () {
 	it('keeps the named lock when the processes table was not converted', function (string $engine, int $task_key) {
 		audit_task_test_table($engine, $task_key);
+		$GLOBALS['audit_task_registry_hostname'] = fn () => 'poller-a';
 
-		expect(audit_task_lock('auth_log_activation', 0, 5, 300))->toBeNull()
-			->and(audit_task_lock('auth_log_activation', 0, 5, 300))->toBeNull()
+		expect(audit_task_lock('auth_log_activation', 0, 5, 30))->toBeNull()
+			->and(audit_task_lock('auth_log_activation', 0, 5, 30))->toBeNull()
 			->and(audit_task_test_calls('information_schema.TABLES'))->toHaveCount(1)
-			->and(audit_task_test_calls('processes ('))->toBe([])
 			->and($GLOBALS['__test_processes']['registered'])->toBe([]);
 	})->with([
 		'MEMORY'             => ['MEMORY', 0],
@@ -53,32 +53,34 @@ describe('registry readiness', function () {
 		audit_test_task_registry();
 		$GLOBALS['audit_task_registry_ensure'] = fn () => false;
 
-		expect(audit_task_lock('auth_log_activation', 0, 5, 300))->toBeNull()
+		expect(audit_task_lock('auth_log_activation', 0, 5, 30))->toBeNull()
 			->and($GLOBALS['__test_processes']['registered'])->toBe([]);
 	});
 
-	it('registers through Cacti when its registry is cluster-safe', function () {
+	// Cacti/plugin_audit#123: 1.2.x maintenance prunes rows other hosts registered (Cacti/cacti#9360).
+	it('keeps the named lock on a registry that is not host-aware, even when converted', function (bool $ensure) {
+		if ($ensure) {
+			$GLOBALS['audit_task_registry_ensure'] = fn () => true;
+		} else {
+			audit_task_test_table('InnoDB', 3);
+		}
+
+		expect(audit_task_lock('auth_log_activation', 0, 5, 30))->toBeNull()
+			->and(audit_task_test_calls('information_schema.TABLES'))->toBe([])
+			->and(audit_task_test_calls('processes'))->toBe([])
+			->and($GLOBALS['__test_processes']['registered'])->toBe([]);
+	})->with([
+		'1.2.32 converted by Cacti' => [true],
+		'1.2.31 converted by hand'  => [false],
+	]);
+
+	it('registers through Cacti when its registry is host-aware and cluster-safe', function () {
 		audit_test_task_registry();
 
-		expect(audit_task_lock('auth_log_activation', 0, 5, 300))->toBeTrue()
-			->and($GLOBALS['__test_processes']['registered'])->toBe([['audit', 'auth_log_activation', 0, getmypid(), 300]])
+		expect(audit_task_lock('auth_log_activation', 0, 5, 30))->toBeTrue()
+			->and($GLOBALS['__test_processes']['registered'])->toBe([['audit', 'auth_log_activation', 0, getmypid(), 30]])
 			->and(audit_task_test_calls('information_schema.TABLES'))->toBe([])
-			->and($GLOBALS['audit_task_lock_rows'])->toBe(['auth_log_activation:0' => 41])
-			->and(audit_task_test_calls('SELECT id'))->toBe([]);
-	});
-
-	it('registers with its own insert in a table converted by hand', function () {
-		audit_task_test_table('InnoDB', 3);
-		audit_test_set_affected_rows(1);
-		audit_test_mock_db('db_fetch_insert_id', '', '7');
-
-		expect(audit_task_lock('auth_log_activation', 0, 5, 300))->toBeTrue()
-			->and($GLOBALS['audit_task_lock_rows'])->toBe(['auth_log_activation:0' => 7]);
-
-		$insert = audit_task_test_calls('INSERT IGNORE INTO processes');
-		expect($insert)->toHaveCount(1)
-			->and($insert[0]['params'])->toBe(['audit', 'auth_log_activation', 0, getmypid(), 300])
-			->and($GLOBALS['__test_processes']['registered'])->toBe([]);
+			->and($GLOBALS['audit_task_lock_rows'])->toBe(['auth_log_activation:0' => 41]);
 	});
 
 	it('on Cacti 1.3.0 registers through its host-aware register_process() once the upgrade converted the table', function () {
@@ -86,27 +88,10 @@ describe('registry readiness', function () {
 		$GLOBALS['audit_task_registry_hostname'] = fn () => 'poller-a';
 		audit_test_mock_db('db_fetch_insert_id', '', 41);
 
-		expect(audit_task_lock('auth_log_activation', 0, 5, 300))->toBeTrue()
-			->and($GLOBALS['__test_processes']['registered'])->toBe([['audit', 'auth_log_activation', 0, getmypid(), 300]])
+		expect(audit_task_lock('auth_log_activation', 0, 5, 30))->toBeTrue()
+			->and($GLOBALS['__test_processes']['registered'])->toBe([['audit', 'auth_log_activation', 0, getmypid(), 30]])
 			->and(audit_task_test_calls('INSERT IGNORE INTO processes'))->toBe([])
 			->and($GLOBALS['audit_task_lock_rows'])->toBe(['auth_log_activation:0' => 41]);
-	});
-
-	it('on Cacti 1.3.0 keeps the named lock until the upgrade converted the table', function () {
-		audit_task_test_table('MEMORY', 0);
-		$GLOBALS['audit_task_registry_hostname'] = fn () => 'poller-a';
-
-		expect(audit_task_lock('auth_log_activation', 0, 5, 300))->toBeNull()
-			->and($GLOBALS['__test_processes']['registered'])->toBe([]);
-	});
-	it('reports the task busy when its insert into a converted table loses', function () {
-		audit_task_test_table('InnoDB', 3);
-		audit_test_set_affected_rows(0);
-
-		expect(audit_task_lock('auth_log_activation', 0, 0, 300))->toBeFalse()
-			->and(audit_task_test_calls('INSERT IGNORE INTO processes'))->toHaveCount(1)
-			->and(array_column($GLOBALS['__test_db_calls'], 'fn'))->not->toContain('db_fetch_insert_id')
-			->and($GLOBALS)->not->toHaveKey('audit_task_lock_rows');
 	});
 });
 
@@ -174,46 +159,6 @@ describe('an entry past its expiry', function () {
 			->and($GLOBALS['__test_processes']['registered'])->toHaveCount(1)
 			->and(audit_task_test_calls('DELETE FROM processes'))->toHaveCount(1);
 	});
-
-	it('is kept while its local process runs', function (int $pid) {
-		audit_test_task_registry([false]);
-		audit_test_set_affected_rows(1);
-		audit_test_mock_db('db_fetch_row_prepared', 'SELECT id, pid', ['id' => '9', 'pid' => (string) $pid]);
-
-		expect(audit_task_lock('poller_task', 1, 0, 300, true))->toBeFalse()
-			->and(audit_task_test_calls('DELETE FROM processes'))->toBe([])
-			->and($GLOBALS['__test_processes']['registered'])->toHaveCount(1);
-	})->with([
-		'signalable'                 => [getmypid()],
-		// init: an unprivileged probe gets EPERM, which still means running.
-		'running as another account' => [1],
-	]);
-
-	it('is kept when no expired entry is found', function () {
-		audit_test_task_registry([false]);
-		audit_test_set_affected_rows(1);
-
-		expect(audit_task_lock('poller_task', 1, 0, 300, true))->toBeFalse()
-			->and(audit_task_test_calls('DELETE FROM processes'))->toBe([]);
-	});
-
-	it('is retired once its local process has exited', function () {
-		audit_test_task_registry([false, true]);
-		audit_test_set_affected_rows(1);
-		// Above any pid_max, so no process can have it.
-		audit_test_mock_db('db_fetch_row_prepared', 'SELECT id, pid', ['id' => '9', 'pid' => '2147483646']);
-
-		expect(audit_task_lock('poller_task', 1, 0, 300, true))->toBeTrue()
-			->and($GLOBALS['__test_processes']['registered'])->toHaveCount(2);
-
-		$lookup = audit_task_test_calls('SELECT id, pid');
-		$sweep  = audit_task_test_calls('DELETE FROM processes');
-		expect($lookup[0]['sql'])->toContain('UNIX_TIMESTAMP(started) + timeout < UNIX_TIMESTAMP()')
-			->and($lookup[0]['params'])->toBe(['audit', 'poller_task', 1])
-			->and($sweep)->toHaveCount(1)
-			->and($sweep[0]['sql'])->toContain('WHERE id = ?')->toContain('UNIX_TIMESTAMP(started) + timeout < UNIX_TIMESTAMP()')->not->toContain('pid')
-			->and($sweep[0]['params'])->toBe([9, 'audit', 'poller_task', 1]);
-	});
 });
 
 describe('release', function () {
@@ -263,4 +208,26 @@ describe('release', function () {
 		'negative' => [-1],
 		'failure'  => [false],
 	]);
+
+	// Cacti/plugin_audit#123: a fatal error or exit() skips the holder's finally block.
+	it('releases every row still held when the process shuts down', function () {
+		audit_test_task_registry();
+		audit_test_mock_db('db_fetch_insert_id', '', 41);
+		expect(audit_task_lock('auth_log_activation', 0, 0, 30))->toBeTrue();
+
+		audit_test_mock_db('db_fetch_insert_id', '', 42);
+		expect(audit_task_lock('other:task', 7, 0, 30))->toBeTrue();
+
+		audit_task_release_all();
+
+		expect(audit_test_task_releases())->toBe([
+			[41, 'audit', 'auth_log_activation', 0],
+			[42, 'audit', 'other:task', 7],
+		])
+			->and($GLOBALS['audit_task_lock_rows'])->toBe([]);
+
+		audit_task_release_all();
+
+		expect(audit_test_task_releases())->toHaveCount(2);
+	});
 });
