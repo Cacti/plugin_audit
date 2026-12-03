@@ -471,7 +471,7 @@ function audit_uuid_v4(): string {
  * @return string The current request's correlation UUID.
  */
 function audit_request_correlation_id(): string {
-	static $correlation_id;
+	static $correlation_id = null;
 
 	$correlation_id ??= audit_uuid_v4();
 
