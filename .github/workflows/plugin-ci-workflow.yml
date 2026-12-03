@@ -122,8 +122,8 @@ jobs:
         # file owner, so the runner user must own the tree here; www-data keeps
         # group access. Ownership is handed back to www-data before polling.
         sudo chown -R runner:www-data ${{ github.workspace }}/cacti
-        sudo find ${{ github.workspace }}/cacti -type d -exec chmod 775 {} \;
-        sudo find ${{ github.workspace }}/cacti -type f -exec chmod 664 {} \;
+        sudo find ${{ github.workspace }}/cacti -type d -exec chmod 775 {} +
+        sudo find ${{ github.workspace }}/cacti -type f -exec chmod 664 {} +
         sudo chmod +x ${{ github.workspace }}/cacti/cmd.php
         sudo chmod +x ${{ github.workspace }}/cacti/poller.php
 
@@ -297,8 +297,8 @@ jobs:
         done
 
         sudo chown -R www-data:runner ${{ github.workspace }}/cacti
-        sudo find ${{ github.workspace }}/cacti -type d -exec chmod 775 {} \;
-        sudo find ${{ github.workspace }}/cacti -type f -exec chmod 664 {} \;
+        sudo find ${{ github.workspace }}/cacti -type d -exec chmod 775 {} +
+        sudo find ${{ github.workspace }}/cacti -type f -exec chmod 664 {} +
         sudo chmod +x ${{ github.workspace }}/cacti/cmd.php
         sudo chmod +x ${{ github.workspace }}/cacti/poller.php
 
@@ -479,9 +479,15 @@ jobs:
     - name: Check Cacti Logs for Errors
       if: always()
       run: |
-        if [ -f ${{ github.workspace }}/cacti/log/cacti.log ]; then
-          if grep -E "FATAL:|ERROR:|WARNING:" ${{ github.workspace }}/cacti/log/cacti.log; then
-            echo "Found FATAL/ERROR/WARNING entries in Cacti log"
-            exit 1
-          fi
+        log="$GITHUB_WORKSPACE/cacti/log/cacti.log"
+        if ! sudo test -f "$log"; then
+          echo "Missing Cacti log: $log" >&2
+          exit 1
         fi
+        status=0
+        sudo grep -E 'FATAL:|ERROR:|WARNING:' "$log" || status=$?
+        case "$status" in
+          0) echo "Found FATAL/ERROR/WARNING entries in Cacti log" >&2; exit 1 ;;
+          1) exit 0 ;;
+          *) exit "$status" ;;
+        esac
