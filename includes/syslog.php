@@ -97,7 +97,7 @@ function audit_syslog_bounded_integer(mixed $value, int $default, int $minimum, 
 function audit_syslog_valid_receiver(string $receiver): bool {
 	if ($receiver === '' || strlen($receiver) > 253 ||
 		preg_match('/[[:cntrl:][:space:]\\/@]/', $receiver) ||
-		strpos($receiver, '://') !== false) {
+		str_contains($receiver, '://')) {
 		return false;
 	}
 
@@ -389,7 +389,7 @@ function audit_syslog_severity_code(mixed $severity): int {
 	];
 	$severity = strtolower((string) $severity);
 
-	return isset($map[$severity]) ? $map[$severity] : 6;
+	return $map[$severity] ?? 6;
 }
 
 /**
@@ -444,7 +444,7 @@ function audit_syslog_timestamp(mixed $value): string {
 	$value = (string) $value;
 
 	if (preg_match('/^([0-9]{4}-[0-9]{2}-[0-9]{2})[ T]([0-9]{2}:[0-9]{2}:[0-9]{2})(\\.[0-9]{1,6})?/', $value, $matches)) {
-		return $matches[1] . 'T' . $matches[2] . (isset($matches[3]) ? $matches[3] : '') . 'Z';
+		return $matches[1] . 'T' . $matches[2] . ($matches[3] ?? '') . 'Z';
 	}
 
 	return gmdate('Y-m-d\\TH:i:s\\Z');
@@ -519,7 +519,7 @@ function audit_syslog_cef_severity(mixed $severity): int {
 	];
 	$severity = strtolower((string) $severity);
 
-	return isset($map[$severity]) ? $map[$severity] : 3;
+	return $map[$severity] ?? 3;
 }
 
 /**
@@ -603,7 +603,7 @@ function audit_syslog_cef_payload(array $event, array $config): string {
 		'cs6Label'   => 'Details',
 		'cs6'        => audit_syslog_cef_event_field($event['details'] ?? '')
 	];
-	$encoded_header    = array_map('audit_syslog_cef_escape_header', $header);
+	$encoded_header    = array_map(audit_syslog_cef_escape_header(...), $header);
 	$encoded_extension = [];
 
 	foreach ($extension as $name => $value) {
@@ -903,9 +903,7 @@ function audit_syslog_bounded_error(mixed $error): string {
  * @return int|false The number of bytes written, or false on failure.
  */
 function audit_syslog_fwrite(mixed $socket, string $message, string &$warning = ''): int|false {
-	return audit_syslog_stream_operation(function () use ($socket, $message) {
-		return fwrite($socket, $message);
-	}, $warning);
+	return audit_syslog_stream_operation(fn() => fwrite($socket, $message), $warning);
 }
 
 /**
@@ -1110,7 +1108,7 @@ function audit_syslog_delivery_config(array $config, array $delivery): array {
  */
 function audit_syslog_retry_delay(mixed $attempt, array $config): int {
 	$exponent = min(max(0, (int) $attempt - 1), 30);
-	$delay    = $config['retry_base'] * pow(2, $exponent);
+	$delay    = $config['retry_base'] * 2 ** $exponent;
 
 	return (int) min($config['retry_max'], $delay);
 }
@@ -1155,7 +1153,7 @@ function audit_syslog_update_delivery(array $delivery, array $result, array $con
 	$permanent    = !empty($result['permanent']) || $attempts >= $config['max_attempts'];
 	$state        = $permanent ? 'dead_letter' : 'retry';
 	$delay        = $permanent ? 0 : audit_syslog_retry_delay($attempts, $config);
-	$error_code   = isset($result['error_code']) ? $result['error_code'] : 'delivery_failed';
+	$error_code   = $result['error_code'] ?? 'delivery_failed';
 	$stored_error = audit_syslog_bounded_error($error_code . ': ' . $error);
 
 	db_execute_prepared("UPDATE audit_syslog_delivery
@@ -1342,7 +1340,7 @@ function audit_syslog_check_health(?array $config = null): void {
 		return;
 	}
 
-	$config    = $config === null ? audit_syslog_config() : $config;
+	$config ??= audit_syslog_config();
 	$health    = audit_syslog_health();
 	$unhealthy = !$config['valid'] ||
 		$health['dead_letter'] >= $config['dead_letter_warning'] ||

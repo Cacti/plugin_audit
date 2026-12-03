@@ -320,9 +320,7 @@ function audit_redact_sensitive_value(mixed $value): mixed {
  *               the field-count limit.
  */
 function audit_bound_log_data(mixed $data, int $depth = 0, ?object $state = null): mixed {
-	if ($state === null) {
-		$state = (object) ['fields' => 0];
-	}
+	$state ??= (object) ['fields' => 0];
 
 	if ($depth >= 12) {
 		return '[MAXIMUM DEPTH REACHED]';
@@ -473,11 +471,9 @@ function audit_uuid_v4(): string {
  * @return string The current request's correlation UUID.
  */
 function audit_request_correlation_id(): string {
-	static $correlation_id;
+	static $correlation_id = null;
 
-	if ($correlation_id === null) {
-		$correlation_id = audit_uuid_v4();
-	}
+	$correlation_id ??= audit_uuid_v4();
 
 	return $correlation_id;
 }
@@ -496,7 +492,7 @@ function audit_request_correlation_id(): string {
  * @return string The formatted UTC timestamp.
  */
 function audit_utc_time(?float $microtime = null): string {
-	$microtime = $microtime === null ? microtime(true) : $microtime;
+	$microtime ??= microtime(true);
 	$seconds   = (int) $microtime;
 	$micros    = (int) round(($microtime - $seconds) * 1000000);
 
@@ -894,7 +890,7 @@ function audit_operation_verifier_for_request(string $page, array $post): ?array
 	foreach ($post as $field => $value) {
 		$field = (string) $field;
 
-		if (strpos($field, 'section') !== 0) {
+		if (!str_starts_with($field, 'section')) {
 			continue;
 		}
 

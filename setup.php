@@ -589,21 +589,21 @@ function audit_log_valid_event(): bool {
 	$valid = false;
 
 	if (read_config_option('audit_enabled') == 'on') {
-		if (strpos($_SERVER['SCRIPT_NAME'], 'graph_view.php') !== false) {
+		if (str_contains($_SERVER['SCRIPT_NAME'], 'graph_view.php')) {
 			$valid = false;
-		} elseif (strpos($_SERVER['SCRIPT_NAME'], 'user_admin.php') !== false &&
+		} elseif (str_contains($_SERVER['SCRIPT_NAME'], 'user_admin.php') &&
 			isset_request_var('action') && get_nfilter_request_var('action') == 'checkpass') {
 			$valid = false;
-		} elseif (strpos($_SERVER['SCRIPT_NAME'], 'plugins.php') !== false) {
+		} elseif (str_contains($_SERVER['SCRIPT_NAME'], 'plugins.php')) {
 			if (isset_request_var('mode')) {
 				$valid  = true;
 				$action = get_nfilter_request_var('mode');
 			}
-		} elseif (strpos($_SERVER['SCRIPT_NAME'], 'auth_profile.php') !== false) {
+		} elseif (str_contains($_SERVER['SCRIPT_NAME'], 'auth_profile.php')) {
 			$valid = false;
-		} elseif (strpos($_SERVER['SCRIPT_NAME'], 'index.php') !== false) {
+		} elseif (str_contains($_SERVER['SCRIPT_NAME'], 'index.php')) {
 			$valid = false;
-		} elseif (strpos($_SERVER['SCRIPT_NAME'], 'auth_changepassword.php') !== false) {
+		} elseif (str_contains($_SERVER['SCRIPT_NAME'], 'auth_changepassword.php')) {
 			$valid = false;
 		} elseif (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' &&
 			cacti_sizeof(filter_input_array(INPUT_POST, FILTER_UNSAFE_RAW))) {
@@ -1068,7 +1068,7 @@ function audit_prune_files(): void {
 	$whitelist  = isset($manifest['whitelist'])  && is_array($manifest['whitelist'])  ? $manifest['whitelist']  : [];
 
 	$protected = function (string $rel) use ($whitelist): bool {
-		if (strncmp($rel, '.git', 4) === 0 || strncmp($rel, '.md', 3) === 0) {
+		if (str_starts_with($rel, '.git') || str_starts_with($rel, '.md')) {
 			return true;
 		}
 
