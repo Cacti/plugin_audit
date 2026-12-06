@@ -82,6 +82,7 @@ $GLOBALS['config'] = [
 
 $GLOBALS['__test_db_calls']    = [];
 $GLOBALS['__test_db_fixtures'] = [];
+$GLOBALS['__test_processes']   = ['registered' => [], 'results' => [true], 'now' => 1000.0, 'paused' => []];
 
 /**
  * Queues a canned return value for the next matching call to a stubbed
@@ -110,6 +111,50 @@ function audit_test_reset_db_mocks() {
 	$GLOBALS['__test_config_options']    = [];
 	$GLOBALS['__test_db_affected_rows']  = 0;
 	$GLOBALS['__test_logs']              = [];
+	$GLOBALS['__test_processes']         = ['registered' => [], 'results' => [true], 'now' => 1000.0, 'paused' => []];
+
+	unset($GLOBALS['audit_task_registry_ensure'], $GLOBALS['audit_task_registry_hostname'], $GLOBALS['audit_task_registry_converted'], $GLOBALS['audit_task_lock_clock'], $GLOBALS['audit_task_lock_rows']);
+}
+
+/**
+ * Stands in for Cacti 1.2.32's cluster-safe process registry and puts
+ * audit_task_lock() on a fake clock that advances by each pause. The winning
+ * insert reports row id 41.
+ *
+ * @param array $results Answers of successive register_process() calls; the
+ *                       last repeats. A callable answer is invoked.
+ *
+ * @return void
+ */
+function audit_test_task_registry(array $results = [true]): void {
+	$GLOBALS['__test_processes']['results']    = $results;
+	$GLOBALS['audit_task_registry_ensure']     = fn () => true;
+	$GLOBALS['audit_task_lock_clock']          = function (int $usec): float {
+		if ($usec > 0) {
+			$GLOBALS['__test_processes']['paused'][] = $usec;
+		}
+
+		return $GLOBALS['__test_processes']['now'] += $usec / 1000000;
+	};
+
+	audit_test_mock_db('db_fetch_insert_id', '', 41);
+}
+
+/**
+ * Parameters of each audit_task_unlock() release issued so far.
+ *
+ * @return array<int, array>
+ */
+function audit_test_task_releases(): array {
+	$releases = [];
+
+	foreach ($GLOBALS['__test_db_calls'] as $call) {
+		if (str_starts_with($call['sql'], 'DELETE FROM processes') && str_contains($call['sql'], 'WHERE id = ?') && !str_contains($call['sql'], 'timeout')) {
+			$releases[] = $call['params'];
+		}
+	}
+
+	return $releases;
 }
 
 /**
@@ -325,6 +370,26 @@ if (!function_exists('db_fetch_insert_id')) {
  */
 function audit_test_set_affected_rows($rows) {
 	$GLOBALS['__test_db_affected_rows'] = $rows;
+}
+
+if (!function_exists('register_process')) {
+	/**
+	 * @param string $tasktype
+	 * @param string $taskname
+	 * @param int    $taskid
+	 * @param int    $pid
+	 * @param int    $timeout
+	 *
+	 * @return bool
+	 */
+	function register_process($tasktype, $taskname, $taskid, $pid, $timeout) {
+		$GLOBALS['__test_processes']['registered'][] = [$tasktype, $taskname, $taskid, $pid, $timeout];
+
+		$results = &$GLOBALS['__test_processes']['results'];
+		$result  = count($results) > 1 ? array_shift($results) : $results[0];
+
+		return is_callable($result) ? $result() : $result;
+	}
 }
 
 if (!function_exists('api_plugin_db_add_column')) {

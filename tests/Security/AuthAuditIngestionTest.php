@@ -1051,3 +1051,108 @@ it('fails closed on guard, bounds, and database-failure branches', function () {
 	$port_details = json_decode((string) ($port_params[24] ?? ''), true);
 	expect(is_array($port_details) ? ($port_details['referer_origin'] ?? null) : null)->toBe('https://cacti.example.com:8443');
 });
+
+/*
+ * The off->on activation is held in Cacti's process registry when it admits
+ * one holder across a database cluster, and in the named lock otherwise
+ * (Cacti/plugin_syslog#502). Both keep the 5 second wait and give up for this
+ * cycle while another poller holds the transition.
+ */
+
+/** @return array<int, string> The named lock statements this test issued. */
+function audit_auth_test_named_locks(): array {
+	return array_values(array_map(
+		fn (array $call): string => $call['sql'],
+		array_filter($GLOBALS['__test_db_calls'], fn (array $call): bool => str_contains($call['sql'], '_LOCK('))
+	));
+}
+
+/** Leave activation pending and run one poll, returning any exception message. */
+function audit_auth_test_activate(string $outcome = 'success'): ?string {
+	audit_test_set_config_option('audit_auth_log_last_state', 'off');
+
+	if ($outcome === 'exception') {
+		audit_test_mock_db('db_fetch_cell_prepared', 'SELECT UNIX_TIMESTAMP()', fn () => throw new RuntimeException('clock read failed'));
+	} elseif ($outcome === 'failure') {
+		audit_test_mock_db('db_fetch_cell_prepared', 'SELECT UNIX_TIMESTAMP()', 0);
+	} elseif ($outcome === 'already on') {
+		// Another poller completed the transition while this one waited.
+		audit_test_mock_db('db_fetch_cell_prepared', 'SELECT UNIX_TIMESTAMP()', fn () => throw new LogicException('activated twice'));
+		$GLOBALS['__test_processes']['results'] = [function (): bool {
+			audit_test_set_config_option('audit_auth_log_last_state', 'on');
+
+			return true;
+		}];
+		audit_test_mock_db('db_fetch_cell', 'GET_LOCK', function (): int {
+			audit_test_set_config_option('audit_auth_log_last_state', 'on');
+
+			return 1;
+		});
+	}
+
+	try {
+		audit_poll_user_log();
+	} catch (RuntimeException $error) {
+		return $error->getMessage();
+	}
+
+	return null;
+}
+
+$activation_outcomes = [
+	'success'    => ['success', null, 'on'],
+	'already on' => ['already on', null, 'on'],
+	'failure'    => ['failure', null, 'off'],
+	'exception'  => ['exception', 'clock read failed', 'off'],
+];
+
+describe('auth log activation lock', function () use ($activation_outcomes) {
+	afterEach(function () {
+		audit_test_reset_db_mocks();
+	});
+
+	it('holds the transition in the process registry and releases it', function (string $outcome, ?string $error, string $state) {
+		audit_auth_test_environment();
+		audit_test_task_registry();
+
+		expect(audit_auth_test_activate($outcome))->toBe($error)
+			->and($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toBe($state)
+			->and(audit_auth_test_named_locks())->toBe([])
+			->and($GLOBALS['__test_processes']['registered'])->toBe([['audit', 'auth_log_activation', 0, getmypid(), 300]])
+			->and(audit_test_task_releases())->toBe([[41, 'audit', 'auth_log_activation', 0]]);
+	})->with($activation_outcomes);
+
+	it('waits 5 seconds and retries next cycle while another poller holds the registry task', function () {
+		audit_auth_test_environment();
+		audit_test_task_registry([false]);
+
+		expect(audit_auth_test_activate())->toBeNull()
+			->and($GLOBALS['__test_processes']['now'] - 1000.0)->toBe(5.0)
+			->and($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toBe('off')
+			->and($GLOBALS['__test_config_options']['audit_user_log_activation_epoch'])->toBe('0')
+			->and(audit_auth_test_named_locks())->toBe([])
+			->and(audit_test_task_releases())->toBe([]);
+	});
+
+	it('keeps the named lock without a cluster-safe registry and releases it', function (string $outcome, ?string $error, string $state) {
+		audit_auth_test_environment();
+
+		expect(audit_auth_test_activate($outcome))->toBe($error)
+			->and($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toBe($state)
+			->and(audit_auth_test_named_locks())->toBe([
+				"SELECT GET_LOCK('audit_auth_log_activation', 5)",
+				"SELECT RELEASE_LOCK('audit_auth_log_activation')",
+			])
+			->and($GLOBALS['__test_processes']['registered'])->toBe([])
+			->and(audit_test_task_releases())->toBe([]);
+	})->with($activation_outcomes);
+
+	it('retries next cycle while another poller holds the named lock', function () {
+		audit_auth_test_environment();
+		audit_test_mock_db('db_fetch_cell', 'GET_LOCK', 0);
+
+		expect(audit_auth_test_activate())->toBeNull()
+			->and($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toBe('off')
+			->and(audit_auth_test_named_locks())->toBe(["SELECT GET_LOCK('audit_auth_log_activation', 5)"]);
+	});
+});

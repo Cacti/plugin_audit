@@ -4,6 +4,7 @@ Documentation update (unreleased): Refresh README release/source compatibility,
 installation guidance and source-checked behavior.
 
 --- develop ---
+* dev: On Cacti 1.2.32 and later, the one-time activation of authentication auditing coordinates through Cacti's process registry instead of GET_LOCK(), so it stays exclusive on a database cluster where named locks are granted per node; on Cacti 1.2.29 to 1.2.31 the registry is used once the processes table has been converted to InnoDB as the README describes, and otherwise the named lock is kept; a holder releases only the registry row it won, by its id (Cacti/plugin_syslog#502)
 * dev: Batch permission changes in plugin CI and fail the log check when the Cacti log is missing or unreadable.
 * issue#108: Fix duplicated word and spacing in the `audit_log_external_path` setting label (`External Audit Log File Path`), refresh `locales/po/cacti.pot`, and remove orphan `locales/LC_MESSAGES/ka.mo`
 * dev: Run the CI poller with the shared runner group so RRD files and structured directories pass permission verification
