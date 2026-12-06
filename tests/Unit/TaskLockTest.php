@@ -236,8 +236,15 @@ describe('release', function () {
 	});
 
 	it('removes nothing when the won row could not be read back', function () {
+		audit_test_task_registry();
+		audit_test_mock_db('db_fetch_cell_prepared', 'SELECT id', false);
+
+		expect(audit_task_lock('auth_log_activation', 0, 0, 300))->toBeTrue()
+			->and($GLOBALS['audit_task_lock_rows'])->toBe(['auth_log_activation:0' => 0]);
+
 		audit_task_unlock('auth_log_activation', 0);
 
-		expect(audit_test_task_releases())->toBe([[0, 'audit', 'auth_log_activation', 0]]);
+		expect(audit_test_task_releases())->toBe([[0, 'audit', 'auth_log_activation', 0]])
+			->and($GLOBALS['audit_task_lock_rows'])->toBe([]);
 	});
 });
