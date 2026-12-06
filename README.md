@@ -76,6 +76,11 @@ every node once it is InnoDB with a unique key on the task.  Until then Audit
 keeps its named locks, which are only safe when every Cacti connection goes to
 one database server.
 
+With more than one Cacti host sharing the database, use a Cacti release whose
+poller maintenance only prunes its own host's registry entries
+([Cacti/cacti#9353](https://github.com/Cacti/cacti/pull/9353)); otherwise one host's
+maintenance can remove a lock held by a process on another host.
+
 #### The process registry must be InnoDB in an HA setup
 
 | Cacti version | `processes` table | Action |
@@ -85,11 +90,15 @@ one database server.
 | 1.2.29 to 1.2.31 | Created as `MEMORY`, keyed on the pid | Convert it by hand, as below, before relying on Audit's locks in an HA setup |
 
 On Cacti 1.2.29, 1.2.30 or 1.2.31 only, run the same change that 1.2.32 makes,
-once, against the Cacti database (on one node; the result replicates once the
-table is InnoDB).  The `DELETE` keeps the newest row of any task registered
-twice, as the unique key can not be added while duplicates exist:
+once, against the Cacti database, on one node while the poller is stopped
+(between cycles).  Galera does not replicate changes to the rows of a `MEMORY`
+table, so the table is made InnoDB first, and the `DELETE`, which keeps the
+newest row of any task registered twice, then reaches every node before the
+unique key, which can not be added while duplicates exist:
 
 ```sql
+ALTER TABLE processes ENGINE=InnoDB;
+
 DELETE older
 	FROM processes AS older
 	INNER JOIN processes AS newer
@@ -98,9 +107,7 @@ DELETE older
 	AND older.taskid = newer.taskid
 	AND older.id < newer.id;
 
-ALTER TABLE processes
-	ENGINE=InnoDB,
-	ADD UNIQUE KEY `task` (`tasktype`, `taskname`, `taskid`);
+ALTER TABLE processes ADD UNIQUE KEY `task` (`tasktype`, `taskname`, `taskid`);
 ```
 
 Check the result with:

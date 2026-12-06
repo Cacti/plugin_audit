@@ -62,14 +62,21 @@ describe('registry readiness', function () {
 
 		expect(audit_task_lock('auth_log_activation', 0, 5, 300))->toBeTrue()
 			->and($GLOBALS['__test_processes']['registered'])->toBe([['audit', 'auth_log_activation', 0, getmypid(), 300]])
-			->and(audit_task_test_calls('information_schema.TABLES'))->toBe([]);
+			->and(audit_task_test_calls('information_schema.TABLES'))->toBe([])
+			->and($GLOBALS['audit_task_lock_rows'])->toBe(['auth_log_activation:0' => 41]);
+
+		$read_back = audit_task_test_calls('SELECT id');
+		expect($read_back)->toHaveCount(1)
+			->and($read_back[0]['params'])->toBe(['audit', 'auth_log_activation', 0, getmypid()]);
 	});
 
 	it('registers with its own insert in a table converted by hand', function () {
 		audit_task_test_table('InnoDB', 3);
 		audit_test_set_affected_rows(1);
+		audit_test_mock_db('db_fetch_cell_prepared', 'SELECT id', '7');
 
-		expect(audit_task_lock('auth_log_activation', 0, 5, 300))->toBeTrue();
+		expect(audit_task_lock('auth_log_activation', 0, 5, 300))->toBeTrue()
+			->and($GLOBALS['audit_task_lock_rows'])->toBe(['auth_log_activation:0' => 7]);
 
 		$insert = audit_task_test_calls('INSERT IGNORE INTO processes');
 		expect($insert)->toHaveCount(1)
@@ -82,7 +89,9 @@ describe('registry readiness', function () {
 		audit_test_set_affected_rows(0);
 
 		expect(audit_task_lock('auth_log_activation', 0, 0, 300))->toBeFalse()
-			->and(audit_task_test_calls('INSERT IGNORE INTO processes'))->toHaveCount(1);
+			->and(audit_task_test_calls('INSERT IGNORE INTO processes'))->toHaveCount(1)
+			->and(audit_task_test_calls('SELECT id'))->toBe([])
+			->and($GLOBALS)->not->toHaveKey('audit_task_lock_rows');
 	});
 });
 
@@ -151,15 +160,19 @@ describe('an entry past its expiry', function () {
 			->and(audit_task_test_calls('DELETE FROM processes'))->toHaveCount(1);
 	});
 
-	it('is kept while its local process runs', function () {
+	it('is kept while its local process runs', function (int $pid) {
 		audit_test_task_registry([false]);
 		audit_test_set_affected_rows(1);
-		audit_test_mock_db('db_fetch_cell_prepared', 'FROM processes', (string) getmypid());
+		audit_test_mock_db('db_fetch_row_prepared', 'SELECT id, pid', ['id' => '9', 'pid' => (string) $pid]);
 
 		expect(audit_task_lock('poller_task', 1, 0, 300, true))->toBeFalse()
 			->and(audit_task_test_calls('DELETE FROM processes'))->toBe([])
 			->and($GLOBALS['__test_processes']['registered'])->toHaveCount(1);
-	});
+	})->with([
+		'signalable'                 => [getmypid()],
+		// init: an unprivileged probe gets EPERM, which still means running.
+		'running as another account' => [1],
+	]);
 
 	it('is kept when no expired entry is found', function () {
 		audit_test_task_registry([false]);
@@ -173,23 +186,58 @@ describe('an entry past its expiry', function () {
 		audit_test_task_registry([false, true]);
 		audit_test_set_affected_rows(1);
 		// Above any pid_max, so no process can have it.
-		audit_test_mock_db('db_fetch_cell_prepared', 'FROM processes', '2147483646');
+		audit_test_mock_db('db_fetch_row_prepared', 'SELECT id, pid', ['id' => '9', 'pid' => '2147483646']);
 
 		expect(audit_task_lock('poller_task', 1, 0, 300, true))->toBeTrue()
 			->and($GLOBALS['__test_processes']['registered'])->toHaveCount(2);
 
-		$lookup = audit_task_test_calls('SELECT pid');
+		$lookup = audit_task_test_calls('SELECT id, pid');
 		$sweep  = audit_task_test_calls('DELETE FROM processes');
 		expect($lookup[0]['sql'])->toContain('UNIX_TIMESTAMP(started) + timeout < UNIX_TIMESTAMP()')
 			->and($lookup[0]['params'])->toBe(['audit', 'poller_task', 1])
 			->and($sweep)->toHaveCount(1)
-			->and($sweep[0]['sql'])->toContain('pid = ?')->toContain('UNIX_TIMESTAMP(started) + timeout < UNIX_TIMESTAMP()')
-			->and($sweep[0]['params'])->toBe(['audit', 'poller_task', 1, 2147483646]);
+			->and($sweep[0]['sql'])->toContain('WHERE id = ?')->toContain('UNIX_TIMESTAMP(started) + timeout < UNIX_TIMESTAMP()')->not->toContain('pid')
+			->and($sweep[0]['params'])->toBe([9, 'audit', 'poller_task', 1]);
 	});
 });
 
-it('removes only this process\'s entry on release', function () {
-	audit_task_unlock('auth_log_activation', 0);
+describe('release', function () {
+	it('removes only the row this process won, by its id', function () {
+		audit_test_task_registry();
 
-	expect($GLOBALS['__test_processes']['unregistered'])->toBe([['audit', 'auth_log_activation', 0, getmypid()]]);
+		expect(audit_task_lock('auth_log_activation', 0, 0, 300))->toBeTrue();
+		audit_task_unlock('auth_log_activation', 0);
+
+		expect(audit_test_task_releases())->toBe([[41, 'audit', 'auth_log_activation', 0]])
+			->and($GLOBALS['audit_task_lock_rows'])->toBe([]);
+	});
+
+	it('leaves a successor that registered with the same pid on another host', function () {
+		audit_test_task_registry();
+		expect(audit_task_lock('auth_log_activation', 0, 0, 300))->toBeTrue();
+
+		// This holder's row 41 expired and was retired; the same pid on another host now holds row 42.
+		$rows = [42 => ['tasktype' => 'audit', 'taskname' => 'auth_log_activation', 'taskid' => 0, 'pid' => getmypid()]];
+		audit_test_mock_db('db_execute_prepared', 'DELETE FROM processes', function (string $sql, array $params) use (&$rows): bool {
+			[$id, $type, $name, $taskid] = $params;
+			$row                       = $rows[$id] ?? null;
+
+			if ($row !== null && [$row['tasktype'], $row['taskname'], $row['taskid']] === [$type, $name, $taskid]) {
+				unset($rows[$id]);
+			}
+
+			return true;
+		});
+
+		audit_task_unlock('auth_log_activation', 0);
+
+		expect($rows)->toHaveKey(42)
+			->and(audit_test_task_releases())->toBe([[41, 'audit', 'auth_log_activation', 0]]);
+	});
+
+	it('removes nothing when the won row could not be read back', function () {
+		audit_task_unlock('auth_log_activation', 0);
+
+		expect(audit_test_task_releases())->toBe([[0, 'audit', 'auth_log_activation', 0]]);
+	});
 });

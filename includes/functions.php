@@ -1561,7 +1561,9 @@ function audit_task_registry_converted(): bool {
 }
 
 /**
- * Register this process on a task; true only when this insert won.
+ * Register this process on a task; true only when this insert won. The won
+ * row's id is kept in $GLOBALS['audit_task_lock_rows'] so that only this row
+ * is ever released: a pid alone may also name a process on another host.
  *
  * @param string $task    Task name.
  * @param int    $taskid  Task id.
@@ -1571,14 +1573,27 @@ function audit_task_registry_converted(): bool {
  */
 function audit_task_register(string $task, int $taskid, int $timeout): bool {
 	if (audit_task_registry_ensure() !== null) {
-		return (bool) register_process('audit', $task, $taskid, (int) getmypid(), $timeout);
+		$won = (bool) register_process('audit', $task, $taskid, (int) getmypid(), $timeout);
+	} else {
+		db_execute_prepared('INSERT IGNORE INTO processes (tasktype, taskname, taskid, pid, timeout, started, last_update)
+			VALUES (?, ?, ?, ?, ?, NOW(), NOW())',
+			['audit', $task, $taskid, (int) getmypid(), $timeout]);
+
+		$won = db_affected_rows() > 0;
 	}
 
-	db_execute_prepared('INSERT IGNORE INTO processes (tasktype, taskname, taskid, pid, timeout, started, last_update)
-		VALUES (?, ?, ?, ?, ?, NOW(), NOW())',
-		['audit', $task, $taskid, (int) getmypid(), $timeout]);
+	if ($won) {
+		/* the unique task key admits one row per task, so this one is ours */
+		$GLOBALS['audit_task_lock_rows'][$task . ':' . $taskid] = (int) db_fetch_cell_prepared('SELECT id
+			FROM processes
+			WHERE tasktype = ?
+			AND taskname = ?
+			AND taskid = ?
+			AND pid = ?',
+			['audit', $task, $taskid, (int) getmypid()]);
+	}
 
-	return db_affected_rows() > 0;
+	return $won;
 }
 
 /**
@@ -1626,7 +1641,7 @@ function audit_task_lock(string $task, int $taskid, int $wait, int $timeout, boo
 		}
 
 		if ($pid_is_local) {
-			$pid = db_fetch_cell_prepared('SELECT pid
+			$holder = db_fetch_row_prepared('SELECT id, pid
 				FROM processes
 				WHERE tasktype = ?
 				AND taskname = ?
@@ -1634,18 +1649,21 @@ function audit_task_lock(string $task, int $taskid, int $wait, int $timeout, boo
 				AND UNIX_TIMESTAMP(started) + timeout < UNIX_TIMESTAMP()',
 				['audit', $task, $taskid]);
 
+			$pid = is_array($holder) ? (int) ($holder['pid'] ?? 0) : 0;
+
 			/* A signal-0 probe where EPERM also means running; without posix_kill()
-			 * nothing can be shown to have exited, so the holder counts as running. */
-			$exited = is_numeric($pid) && (int) $pid > 0 && function_exists('posix_kill')
-				&& !(function_exists('cacti_process_signalable') ? cacti_process_signalable((int) $pid) : (posix_kill((int) $pid, 0) || posix_get_last_error() === 1));
+			 * nothing can be shown to have exited, so the holder counts as running.
+			 * Probed here rather than through Cacti, whose helper differs by release. */
+			$exited = $pid > 0 && function_exists('posix_kill')
+				&& !posix_kill($pid, 0) && posix_get_last_error() !== 1;
 
 			$swept = $exited && db_execute_prepared('DELETE FROM processes
-				WHERE tasktype = ?
+				WHERE id = ?
+				AND tasktype = ?
 				AND taskname = ?
 				AND taskid = ?
-				AND pid = ?
 				AND UNIX_TIMESTAMP(started) + timeout < UNIX_TIMESTAMP()',
-				['audit', $task, $taskid, (int) $pid]);
+				[(int) $holder['id'], 'audit', $task, $taskid]);
 		} else {
 			$swept = db_execute_prepared('DELETE FROM processes
 				WHERE tasktype = ?
@@ -1682,8 +1700,10 @@ function audit_task_lock_clock(int $usec): float {
 }
 
 /**
- * Release a task taken by audit_task_lock(). Only this process's entry is
- * removed, so a holder whose entry was retired cannot release its successor.
+ * Release a task taken by audit_task_lock(). Only the row this process won
+ * is removed, by its id, so a holder whose entry was retired cannot release
+ * a successor, even one on another host with the same pid. An id of 0 (the
+ * read-back failed) matches no row, and the entry then expires on age.
  *
  * @param string $task   Task name passed to audit_task_lock().
  * @param int    $taskid Task id passed to audit_task_lock().
@@ -1691,7 +1711,17 @@ function audit_task_lock_clock(int $usec): float {
  * @return void
  */
 function audit_task_unlock(string $task, int $taskid): void {
-	unregister_process('audit', $task, $taskid, (int) getmypid());
+	$key = $task . ':' . $taskid;
+	$id  = $GLOBALS['audit_task_lock_rows'][$key] ?? 0;
+
+	unset($GLOBALS['audit_task_lock_rows'][$key]);
+
+	db_execute_prepared('DELETE FROM processes
+		WHERE id = ?
+		AND tasktype = ?
+		AND taskname = ?
+		AND taskid = ?',
+		[$id, 'audit', $task, $taskid]);
 }
 
 /**

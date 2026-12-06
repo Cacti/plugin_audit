@@ -1119,7 +1119,7 @@ describe('auth log activation lock', function () use ($activation_outcomes) {
 			->and($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toBe($state)
 			->and(audit_auth_test_named_locks())->toBe([])
 			->and($GLOBALS['__test_processes']['registered'])->toBe([['audit', 'auth_log_activation', 0, getmypid(), 300]])
-			->and($GLOBALS['__test_processes']['unregistered'])->toBe([['audit', 'auth_log_activation', 0, getmypid()]]);
+			->and(audit_test_task_releases())->toBe([[41, 'audit', 'auth_log_activation', 0]]);
 	})->with($activation_outcomes);
 
 	it('waits 5 seconds and retries next cycle while another poller holds the registry task', function () {
@@ -1131,7 +1131,7 @@ describe('auth log activation lock', function () use ($activation_outcomes) {
 			->and($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toBe('off')
 			->and($GLOBALS['__test_config_options']['audit_user_log_activation_epoch'])->toBe('0')
 			->and(audit_auth_test_named_locks())->toBe([])
-			->and($GLOBALS['__test_processes']['unregistered'])->toBe([]);
+			->and(audit_test_task_releases())->toBe([]);
 	});
 
 	it('keeps the named lock without a cluster-safe registry and releases it', function (string $outcome, ?string $error, string $state) {
@@ -1144,7 +1144,7 @@ describe('auth log activation lock', function () use ($activation_outcomes) {
 				"SELECT RELEASE_LOCK('audit_auth_log_activation')",
 			])
 			->and($GLOBALS['__test_processes']['registered'])->toBe([])
-			->and($GLOBALS['__test_processes']['unregistered'])->toBe([]);
+			->and(audit_test_task_releases())->toBe([]);
 	})->with($activation_outcomes);
 
 	it('retries next cycle while another poller holds the named lock', function () {
