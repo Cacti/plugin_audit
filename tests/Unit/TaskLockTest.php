@@ -81,6 +81,24 @@ describe('registry readiness', function () {
 			->and($GLOBALS['__test_processes']['registered'])->toBe([]);
 	});
 
+	it('on Cacti 1.3.0 registers through its host-aware register_process() once the upgrade converted the table', function () {
+		audit_task_test_table('InnoDB', 3);
+		$GLOBALS['audit_task_registry_hostname'] = fn () => 'poller-a';
+		audit_test_mock_db('db_fetch_insert_id', '', 41);
+
+		expect(audit_task_lock('auth_log_activation', 0, 5, 300))->toBeTrue()
+			->and($GLOBALS['__test_processes']['registered'])->toBe([['audit', 'auth_log_activation', 0, getmypid(), 300]])
+			->and(audit_task_test_calls('INSERT IGNORE INTO processes'))->toBe([])
+			->and($GLOBALS['audit_task_lock_rows'])->toBe(['auth_log_activation:0' => 41]);
+	});
+
+	it('on Cacti 1.3.0 keeps the named lock until the upgrade converted the table', function () {
+		audit_task_test_table('MEMORY', 0);
+		$GLOBALS['audit_task_registry_hostname'] = fn () => 'poller-a';
+
+		expect(audit_task_lock('auth_log_activation', 0, 5, 300))->toBeNull()
+			->and($GLOBALS['__test_processes']['registered'])->toBe([]);
+	});
 	it('reports the task busy when its insert into a converted table loses', function () {
 		audit_task_test_table('InnoDB', 3);
 		audit_test_set_affected_rows(0);

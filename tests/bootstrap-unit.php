@@ -113,7 +113,7 @@ function audit_test_reset_db_mocks() {
 	$GLOBALS['__test_logs']              = [];
 	$GLOBALS['__test_processes']         = ['registered' => [], 'results' => [true], 'now' => 1000.0, 'paused' => []];
 
-	unset($GLOBALS['audit_task_registry_ensure'], $GLOBALS['audit_task_registry_converted'], $GLOBALS['audit_task_lock_clock'], $GLOBALS['audit_task_lock_rows']);
+	unset($GLOBALS['audit_task_registry_ensure'], $GLOBALS['audit_task_registry_hostname'], $GLOBALS['audit_task_registry_converted'], $GLOBALS['audit_task_lock_clock'], $GLOBALS['audit_task_lock_rows']);
 }
 
 /**

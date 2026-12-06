@@ -1517,6 +1517,20 @@ function audit_task_registry_ensure(): ?callable {
 }
 
 /**
+ * Whether Cacti's register_process() reports its own INSERT IGNORE: Cacti
+ * 1.2.32 and later 1.2.x (with cacti_process_registry_ensure_table()) and
+ * 1.3.0 (whose host-aware registry records each row's host, with
+ * cacti_process_registry_hostname()). Unit tests put a stand-in in
+ * $GLOBALS['audit_task_registry_hostname'].
+ *
+ * @return bool
+ */
+function audit_task_core_registers(): bool {
+	return audit_task_registry_ensure() !== null
+		|| is_callable($GLOBALS['audit_task_registry_hostname'] ?? 'cacti_process_registry_hostname');
+}
+
+/**
  * Whether the process registry can admit exactly one holder across a cluster.
  *
  * @return bool
@@ -1528,7 +1542,7 @@ function audit_task_registry_ready(): bool {
 		return (bool) $ensure();
 	}
 
-	/* Cacti 1.2.29 to 1.2.31: only when an administrator converted the table as the README describes */
+	/* Cacti 1.3.0, or 1.2.29 to 1.2.31 once an administrator converted the table as the README describes */
 	return audit_task_registry_converted();
 }
 
@@ -1574,7 +1588,7 @@ function audit_task_registry_converted(): bool {
  * @return bool
  */
 function audit_task_register(string $task, int $taskid, int $timeout): bool {
-	if (audit_task_registry_ensure() !== null) {
+	if (audit_task_core_registers()) {
 		$won = (bool) register_process('audit', $task, $taskid, (int) getmypid(), $timeout);
 	} else {
 		db_execute_prepared('INSERT IGNORE INTO processes (tasktype, taskname, taskid, pid, timeout, started, last_update)
