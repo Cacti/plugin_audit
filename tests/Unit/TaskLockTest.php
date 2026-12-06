@@ -63,17 +63,14 @@ describe('registry readiness', function () {
 		expect(audit_task_lock('auth_log_activation', 0, 5, 300))->toBeTrue()
 			->and($GLOBALS['__test_processes']['registered'])->toBe([['audit', 'auth_log_activation', 0, getmypid(), 300]])
 			->and(audit_task_test_calls('information_schema.TABLES'))->toBe([])
-			->and($GLOBALS['audit_task_lock_rows'])->toBe(['auth_log_activation:0' => 41]);
-
-		$read_back = audit_task_test_calls('SELECT id');
-		expect($read_back)->toHaveCount(1)
-			->and($read_back[0]['params'])->toBe(['audit', 'auth_log_activation', 0, getmypid()]);
+			->and($GLOBALS['audit_task_lock_rows'])->toBe(['auth_log_activation:0' => 41])
+			->and(audit_task_test_calls('SELECT id'))->toBe([]);
 	});
 
 	it('registers with its own insert in a table converted by hand', function () {
 		audit_task_test_table('InnoDB', 3);
 		audit_test_set_affected_rows(1);
-		audit_test_mock_db('db_fetch_cell_prepared', 'SELECT id', '7');
+		audit_test_mock_db('db_fetch_insert_id', '', '7');
 
 		expect(audit_task_lock('auth_log_activation', 0, 5, 300))->toBeTrue()
 			->and($GLOBALS['audit_task_lock_rows'])->toBe(['auth_log_activation:0' => 7]);
@@ -90,7 +87,7 @@ describe('registry readiness', function () {
 
 		expect(audit_task_lock('auth_log_activation', 0, 0, 300))->toBeFalse()
 			->and(audit_task_test_calls('INSERT IGNORE INTO processes'))->toHaveCount(1)
-			->and(audit_task_test_calls('SELECT id'))->toBe([])
+			->and(array_column($GLOBALS['__test_db_calls'], 'fn'))->not->toContain('db_fetch_insert_id')
 			->and($GLOBALS)->not->toHaveKey('audit_task_lock_rows');
 	});
 });
@@ -235,16 +232,17 @@ describe('release', function () {
 			->and(audit_test_task_releases())->toBe([[41, 'audit', 'auth_log_activation', 0]]);
 	});
 
-	it('removes nothing when the won row could not be read back', function () {
+	it('does not hold a task whose winning insert reported no row id', function ($id) {
 		audit_test_task_registry();
-		audit_test_mock_db('db_fetch_cell_prepared', 'SELECT id', false);
+		audit_test_mock_db('db_fetch_insert_id', '', $id);
 
-		expect(audit_task_lock('auth_log_activation', 0, 0, 300))->toBeTrue()
-			->and($GLOBALS['audit_task_lock_rows'])->toBe(['auth_log_activation:0' => 0]);
-
-		audit_task_unlock('auth_log_activation', 0);
-
-		expect(audit_test_task_releases())->toBe([[0, 'audit', 'auth_log_activation', 0]])
-			->and($GLOBALS['audit_task_lock_rows'])->toBe([]);
-	});
+		expect(audit_task_lock('auth_log_activation', 0, 0, 300))->toBeFalse()
+			->and($GLOBALS['__test_processes']['registered'])->toHaveCount(1)
+			->and($GLOBALS)->not->toHaveKey('audit_task_lock_rows')
+			->and(audit_test_task_releases())->toBe([]);
+	})->with([
+		'zero'     => [0],
+		'negative' => [-1],
+		'failure'  => [false],
+	]);
 });

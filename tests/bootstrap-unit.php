@@ -118,8 +118,8 @@ function audit_test_reset_db_mocks() {
 
 /**
  * Stands in for Cacti 1.2.32's cluster-safe process registry and puts
- * audit_task_lock() on a fake clock that advances by each pause. A won
- * registration reads back row id 41.
+ * audit_task_lock() on a fake clock that advances by each pause. The winning
+ * insert reports row id 41.
  *
  * @param array $results Answers of successive register_process() calls; the
  *                       last repeats. A callable answer is invoked.
@@ -137,7 +137,7 @@ function audit_test_task_registry(array $results = [true]): void {
 		return $GLOBALS['__test_processes']['now'] += $usec / 1000000;
 	};
 
-	audit_test_mock_db('db_fetch_cell_prepared', 'SELECT id', 41);
+	audit_test_mock_db('db_fetch_insert_id', '', 41);
 }
 
 /**

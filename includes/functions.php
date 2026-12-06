@@ -1561,9 +1561,11 @@ function audit_task_registry_converted(): bool {
 }
 
 /**
- * Register this process on a task; true only when this insert won. The won
- * row's id is kept in $GLOBALS['audit_task_lock_rows'] so that only this row
- * is ever released: a pid alone may also name a process on another host.
+ * Register this process on a task; true only when this insert won and its
+ * row id is known. The id comes from the winning insert on this connection
+ * and is kept in $GLOBALS['audit_task_lock_rows'], so that only this row is
+ * ever released: a pid alone may also name a process on another host. When
+ * the id is not available the task counts as not held, and the row expires.
  *
  * @param string $task    Task name.
  * @param int    $taskid  Task id.
@@ -1582,18 +1584,19 @@ function audit_task_register(string $task, int $taskid, int $timeout): bool {
 		$won = db_affected_rows() > 0;
 	}
 
-	if ($won) {
-		/* the unique task key admits one row per task, so this one is ours */
-		$GLOBALS['audit_task_lock_rows'][$task . ':' . $taskid] = (int) db_fetch_cell_prepared('SELECT id
-			FROM processes
-			WHERE tasktype = ?
-			AND taskname = ?
-			AND taskid = ?
-			AND pid = ?',
-			['audit', $task, $taskid, (int) getmypid()]);
+	if (!$won) {
+		return false;
 	}
 
-	return $won;
+	$id = db_fetch_insert_id();
+
+	if (!is_numeric($id) || (int) $id <= 0) {
+		return false;
+	}
+
+	$GLOBALS['audit_task_lock_rows'][$task . ':' . $taskid] = (int) $id;
+
+	return true;
 }
 
 /**
@@ -1702,8 +1705,7 @@ function audit_task_lock_clock(int $usec): float {
 /**
  * Release a task taken by audit_task_lock(). Only the row this process won
  * is removed, by its id, so a holder whose entry was retired cannot release
- * a successor, even one on another host with the same pid. An id of 0 (the
- * read-back failed) matches no row, and the entry then expires on age.
+ * a successor, even one on another host with the same pid.
  *
  * @param string $task   Task name passed to audit_task_lock().
  * @param int    $taskid Task id passed to audit_task_lock().
