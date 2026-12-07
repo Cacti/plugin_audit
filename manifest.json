@@ -4,6 +4,7 @@
         "audit_syslog.php"
     ],
     "expected": [
+        "AGENTS.md",
         "CHANGELOG.md",
         "INFO",
         "LICENSE",
