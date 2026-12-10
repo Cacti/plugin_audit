@@ -2564,8 +2564,9 @@ function audit_enforce_syslog_settings_request(?array $post = null): void {
 		exit;
 	}
 
+	// Validated exactly as Cacti will store it, so a value accepted here is one later writes accept.
 	$external_path = isset($post['audit_log_external_path']) && is_scalar($post['audit_log_external_path'])
-		? trim((string) $post['audit_log_external_path'])
+		? (string) $post['audit_log_external_path']
 		: '';
 	$path_error    = $external_path !== '' ? audit_external_log_path_error($external_path) : '';
 

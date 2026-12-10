@@ -166,6 +166,7 @@ it('refuses external log paths the web server could execute or serve', function 
 		->and(audit_append_external_log($path, "<?php system(\$_GET[0]);?>\n")['status'])->toBe('failed');
 })->with([
 	'empty'                  => [''],
+	'surrounding whitespace' => [' ' . sys_get_temp_dir() . '/audit.log '],
 	'PHP extension'          => [sys_get_temp_dir() . '/audit.php'],
 	'no extension'           => [sys_get_temp_dir() . '/audit'],
 	'relative'               => ['log/audit.log'],
@@ -312,7 +313,7 @@ it('lets an audit administrator save a valid external log path', function () {
 		audit_enforce_syslog_settings_request([
 			'action'                  => 'save',
 			'tab'                     => 'audit',
-			'audit_log_external_path' => ' ' . sys_get_temp_dir() . '/audit.log ',
+			'audit_log_external_path' => sys_get_temp_dir() . '/audit.log',
 		]);
 
 		audit_enforce_syslog_settings_request([
