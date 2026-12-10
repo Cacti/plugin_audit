@@ -143,7 +143,7 @@ function &audit_auth_test_environment(): array {
 			}
 		}
 
-		if (str_starts_with($sql, 'UPDATE settings') && str_contains($sql, 'AND value <> ?')) {
+		if (str_starts_with($sql, 'UPDATE settings') && str_contains($sql, 'AND value = ?')) {
 			return audit_test_settings_update($sql, $params);
 		}
 
@@ -1158,6 +1158,24 @@ describe('auth log activation lock', function () use ($activation_outcomes) {
 		expect(audit_auth_test_activate())->toBeNull()
 			->and($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toBe('off')
 			->and(audit_auth_test_named_locks())->toBe(["SELECT GET_LOCK('audit_auth_log_activation', 5)"]);
+	});
+
+	// A holder that stopped between claiming and publishing must not leave an old watermark in force.
+	it('redoes an unfinished activation claim instead of ingesting from an old watermark', function () {
+		$state = &audit_auth_test_environment();
+		audit_test_task_registry();
+		audit_test_set_config_option('audit_auth_log_last_state', 'activating:123');
+		audit_test_set_config_option('audit_user_log_watermark_epoch', '5');
+		audit_test_set_config_option('audit_user_log_activation_epoch', '5');
+
+		audit_poll_user_log();
+
+		$epoch = $GLOBALS['__test_config_options']['audit_user_log_activation_epoch'];
+
+		expect($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toBe('on')
+			->and($epoch)->not->toBe('5')
+			->and($GLOBALS['__test_config_options']['audit_user_log_watermark_epoch'])->toBe($epoch)
+			->and($state['recorded_events'])->toBe([]);
 	});
 
 	// The lock can expire while its holder stalls; a successor that published meanwhile must keep its watermark.

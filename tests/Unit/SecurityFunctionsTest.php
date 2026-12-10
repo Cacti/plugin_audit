@@ -178,6 +178,36 @@ it('refuses external log paths the web server could execute or serve', function 
 	'traversal out of log/'  => [CACTI_PATH_BASE . '/log/../plugins/audit.log'],
 ]);
 
+// A symlinked directory must not carry a web-served path out of the Cacti directory check.
+it('checks the external log directory both as written and as resolved', function () {
+	$outside = sys_get_temp_dir() . '/audit-outside-' . bin2hex(random_bytes(6));
+	$plugin  = CACTI_PATH_BASE . '/plugins/audit-symlink-' . bin2hex(random_bytes(6));
+	$log_dir = CACTI_PATH_BASE . '/log';
+	$linked  = !file_exists($log_dir);
+
+	mkdir($outside);
+	symlink($outside, $plugin);
+
+	if ($linked) {
+		symlink($outside, $log_dir);
+	}
+
+	try {
+		expect(audit_external_log_path_error($plugin . '/audit.log'))->toBe('Destination inside the Cacti directory must be in its log directory.')
+			->and(audit_external_log_path_error($outside . '/audit.log'))->toBe('')
+			->and(audit_external_log_path_error($log_dir . '/audit.log'))->toBe('')
+			->and(audit_lexical_path('C:\\cacti\\.\\log\\..\\log//'))->toBe('C:/cacti/log');
+	} finally {
+		unlink($plugin);
+
+		if ($linked) {
+			unlink($log_dir);
+		}
+
+		rmdir($outside);
+	}
+});
+
 it('accepts a .log file in the Cacti log directory or outside the Cacti directory', function () {
 	$log_dir = CACTI_PATH_BASE . '/log';
 	$created = !is_dir($log_dir) && mkdir($log_dir);

@@ -820,21 +820,57 @@ function audit_external_log_path_error(string $path): string {
 		return 'Destination must be an absolute path to a .log file without markup or control characters.';
 	}
 
-	$directory = realpath(dirname($path));
+	$resolved = realpath(dirname($path));
 
-	if ($directory === false) {
+	if ($resolved === false) {
 		return 'Destination directory does not exist.';
 	}
 
-	$base = realpath(defined('CACTI_PATH_BASE') ? CACTI_PATH_BASE : (string) ($config['base_path'] ?? ''));
+	// Both the directory as written, which is how a web server maps it, and
+	// the directory it resolves to are checked against the Cacti directory as
+	// written and as resolved, so a symlinked plugin or Cacti directory can not
+	// carry the file out of the check, while a symlinked log/ still passes.
+	$base_path = defined('CACTI_PATH_BASE') ? CACTI_PATH_BASE : (string) ($config['base_path'] ?? '');
+	$bases     = array_unique(array_filter([audit_lexical_path($base_path), audit_lexical_path((string) realpath($base_path))]));
+	$logs      = array_filter([audit_lexical_path($base_path . '/log'), audit_lexical_path((string) realpath($base_path . '/log'))]);
 
-	if ($base !== false && ($directory === $base || str_starts_with($directory . DIRECTORY_SEPARATOR, $base . DIRECTORY_SEPARATOR))) {
-		if ($directory !== realpath($base . DIRECTORY_SEPARATOR . 'log')) {
-			return 'Destination inside the Cacti directory must be in its log directory.';
+	foreach ([audit_lexical_path(dirname($path)), audit_lexical_path($resolved)] as $directory) {
+		foreach ($bases as $base) {
+			if (($directory === $base || str_starts_with($directory . '/', $base . '/')) && !in_array($directory, $logs, true)) {
+				return 'Destination inside the Cacti directory must be in its log directory.';
+			}
 		}
 	}
 
 	return '';
+}
+
+/**
+ * Normalize an absolute path without resolving symbolic links: unify
+ * separators and fold '.', '..' and repeated separators.
+ *
+ * @param string $path The path.
+ *
+ * @return string The normalized path, or '' for an empty path.
+ */
+function audit_lexical_path(string $path): string {
+	if ($path === '') {
+		return '';
+	}
+
+	$path     = str_replace('\\', '/', $path);
+	$prefix   = preg_match('#^[A-Za-z]:#', $path) ? substr($path, 0, 2) : '';
+	$segments = [];
+
+	foreach (explode('/', substr($path, strlen($prefix))) as $segment) {
+		if ($segment === '..') {
+			array_pop($segments);
+		} elseif ($segment !== '' && $segment !== '.') {
+			$segments[] = $segment;
+		}
+	}
+
+	return $prefix . '/' . implode('/', $segments);
 }
 
 /**
@@ -1907,21 +1943,25 @@ function audit_task_unlock(string $task, int $taskid): void {
 }
 
 /**
- * Atomically move authentication auditing to 'on'; true only for the one
- * caller whose update made the change.
+ * Atomically move the authentication auditing state from the value this
+ * caller observed to a new one; true only when this update made the change.
+ * A missing state row is created with the observed value first.
+ *
+ * @param string $expected The state value the caller read.
+ * @param string $state    The state to move to.
  *
  * @return bool
  */
-function audit_claim_auth_log_activation(): bool {
+function audit_swap_auth_log_state(string $expected, string $state): bool {
 	db_execute_prepared('INSERT IGNORE INTO settings (name, value)
 		VALUES (?, ?)',
-		['audit_auth_log_last_state', 'off']);
+		['audit_auth_log_last_state', $expected]);
 
 	db_execute_prepared('UPDATE settings
 		SET value = ?
 		WHERE name = ?
-		AND value <> ?',
-		['on', 'audit_auth_log_last_state', 'on']);
+		AND value = ?',
+		[$state, 'audit_auth_log_last_state', $expected]);
 
 	return db_affected_rows() > 0;
 }
@@ -2017,17 +2057,22 @@ function audit_poll_user_log(): void {
 				return;
 			}
 
-			// The lock can expire while its holder stalls, so publishing is a
-			// compare-and-set: only the holder that moves the state to 'on'
-			// writes the watermark, and a holder overtaken by a successor
-			// writes nothing.
-			if (!audit_claim_auth_log_activation()) {
+			// The lock can expire while its holder stalls, so the transition is
+			// published by compare-and-set: claim it as 'activating:<epoch>',
+			// write both epochs, then move the claim to 'on'. Only 'on' starts
+			// ingestion, so an unfinished claim is redone by the next poller
+			// rather than read as an activation, and a holder overtaken by a
+			// successor's claim publishes nothing.
+			$claim = 'activating:' . $activation_epoch;
+
+			if (!audit_swap_auth_log_state($last_state, $claim)) {
 				return;
 			}
 
-			set_config_option('audit_auth_log_last_state', 'on');
 			set_config_option('audit_user_log_watermark_epoch', (string) $activation_epoch);
 			set_config_option('audit_user_log_activation_epoch', (string) $activation_epoch);
+
+			audit_swap_auth_log_state($claim, 'on');
 		} finally {
 			if ($registered !== null) {
 				audit_task_unlock('auth_log_activation', 0);

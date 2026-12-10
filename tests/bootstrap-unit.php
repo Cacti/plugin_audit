@@ -218,24 +218,24 @@ if (!function_exists('db_execute_prepared')) {
 			return $result;
 		}
 
-		return str_contains((string) $sql, 'AND value <> ?') ? audit_test_settings_update($sql, $params) : true;
+		return str_contains((string) $sql, 'AND value = ?') ? audit_test_settings_update($sql, $params) : true;
 	}
 }
 
 /**
- * Applies a conditional settings update (SET value = ? WHERE name = ? AND
- * value <> ?) to the stubbed settings, reporting through db_affected_rows()
- * whether it changed the row.
+ * Applies a compare-and-set settings update (SET value = ? WHERE name = ?
+ * AND value = ?) to the stubbed settings, reporting through
+ * db_affected_rows() whether it changed the row.
  *
  * @param string $sql    The UPDATE statement.
- * @param array  $params The value, name, and value that blocks the update.
+ * @param array  $params The new value, the name, and the expected value.
  *
  * @return bool
  */
 function audit_test_settings_update($sql, array $params): bool {
 	if (count($params) === 3) {
-		[$value, $name, $unless] = $params;
-		$changed                 = ($GLOBALS['__test_config_options'][$name] ?? '') !== $unless;
+		[$value, $name, $expected] = $params;
+		$changed                   = ($GLOBALS['__test_config_options'][$name] ?? '') === $expected;
 
 		if ($changed) {
 			$GLOBALS['__test_config_options'][$name] = $value;
