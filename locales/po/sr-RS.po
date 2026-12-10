@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Cacti\n"
 "Report-Msgid-Bugs-To: developers@cacti.net\n"
-"POT-Creation-Date: 2026-09-30 21:27-0400\n"
+"POT-Creation-Date: 2026-12-10 17:04-0500\n"
 "PO-Revision-Date: 2026-11-26 18:57+0000\n"
 "Last-Translator: Thomas Vincent <thomasvincent@gmail.com>\n"
 "Language-Team: Serbian <developers@cacti.net>\n"
@@ -369,9 +369,20 @@ msgid "Authentication auditing was not enabled. Run the audit_auth_indexes.php C
 msgstr "Ревизија аутентификације није била омогућена. Прво покрените CLI команду за одржавање audit_auth_indexes.php."
 
 #: includes/functions.php
+#, fuzzy, php-format
+#| msgid "External Audit Log File Path"
+msgid "The External Audit Log File Path was not saved: %s"
+msgstr "Путања датотеке спољног дневника ревизије"
+
+#: includes/functions.php
 #, php-format
 msgid "Remote Syslog settings were not saved: %s"
 msgstr "Удаљена Syslog подешавања нису сачувана: %s"
+
+#: setup.php
+#, php-format
+msgid "Audit requires PHP %s or later; this server runs PHP %s."
+msgstr ""
 
 #: setup.php
 msgid "Audit Log User"
@@ -479,8 +490,8 @@ msgid "External Audit Log File Path"
 msgstr "Путања датотеке спољног дневника ревизије"
 
 #: setup.php
-msgid "Enter the path to the external audit log file."
-msgstr "Унесите путању до спољне датотеке дневника ревизије."
+msgid "Enter the absolute path to the external audit log file. It must end in .log, and when it is inside the Cacti directory it must be in the Cacti log directory."
+msgstr ""
 
 #: setup.php
 msgid "Authentication Auditing"
@@ -717,3 +728,6 @@ msgstr "Ревизија"
 #: setup.php
 msgid "Audit Event Log"
 msgstr "Дневник догађаја ревизије"
+
+#~ msgid "Enter the path to the external audit log file."
+#~ msgstr "Унесите путању до спољне датотеке дневника ревизије."
