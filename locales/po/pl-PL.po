@@ -4,7 +4,19 @@
 # FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
 #
 msgid ""
-msgstr "Project-Id-Version: \nReport-Msgid-Bugs-To: developers@cacti.net\nPOT-Creation-Date: 2026-09-30 21:27-0400\nPO-Revision-Date: 2026-11-26 01:18+0000\nLast-Translator: Thomas Vincent <balder.infuser.6n@icloud.com>\nLanguage-Team: Polish <https://translate.cacti.net/projects/cacti/audit/pl/>\nLanguage: pl-PL\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=3; plural=n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2;\nX-Generator: Weblate 5.11.4\n"
+msgstr ""
+"Project-Id-Version: \n"
+"Report-Msgid-Bugs-To: developers@cacti.net\n"
+"POT-Creation-Date: 2026-12-10 17:04-0500\n"
+"PO-Revision-Date: 2026-11-26 01:18+0000\n"
+"Last-Translator: Thomas Vincent <balder.infuser.6n@icloud.com>\n"
+"Language-Team: Polish <https://translate.cacti.net/projects/cacti/audit/pl/>\n"
+"Language: pl-PL\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2;\n"
+"X-Generator: Weblate 5.11.4\n"
 
 #: audit.php
 msgid "Syslog test record was written to the local socket. Receiver storage is unconfirmed."
@@ -359,9 +371,20 @@ msgid "Authentication auditing was not enabled. Run the audit_auth_indexes.php C
 msgstr "Audyt uwierzytelniania nie został włączony. Najpierw uruchom polecenie konserwacyjne CLI audit_auth_indexes.php."
 
 #: includes/functions.php
+#, fuzzy, php-format
+#| msgid "External Audit Log File Path"
+msgid "The External Audit Log File Path was not saved: %s"
+msgstr "Ścieżka pliku zewnętrznego dziennika audytu"
+
+#: includes/functions.php
 #, php-format
 msgid "Remote Syslog settings were not saved: %s"
 msgstr "Ustawienia zdalnego Syslog nie zostały zapisane: %s"
+
+#: setup.php
+#, php-format
+msgid "Audit requires PHP %s or later; this server runs PHP %s."
+msgstr ""
 
 #: setup.php
 msgid "Audit Log User"
@@ -469,8 +492,8 @@ msgid "External Audit Log File Path"
 msgstr "Ścieżka pliku zewnętrznego dziennika audytu"
 
 #: setup.php
-msgid "Enter the path to the external audit log file."
-msgstr "Wprowadź ścieżkę do pliku dziennika inspekcji zewnętrznej."
+msgid "Enter the absolute path to the external audit log file. It must end in .log, and when it is inside the Cacti directory it must be in the Cacti log directory."
+msgstr ""
 
 #: setup.php
 msgid "Authentication Auditing"
@@ -707,6 +730,9 @@ msgstr "Audyt"
 #: setup.php
 msgid "Audit Event Log"
 msgstr "Dziennik zdarzeń audytu"
+
+#~ msgid "Enter the path to the external audit log file."
+#~ msgstr "Wprowadź ścieżkę do pliku dziennika inspekcji zewnętrznej."
 
 #, php-format
 #~ msgid "Audit Log Purged by %s"
