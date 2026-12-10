@@ -4,7 +4,19 @@
 # FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
 #
 msgid ""
-msgstr "Project-Id-Version: \nReport-Msgid-Bugs-To: developers@cacti.net\nPOT-Creation-Date: 2026-09-30 21:27-0400\nPO-Revision-Date: 2026-11-26 01:18+0000\nLast-Translator: Thomas Vincent <balder.infuser.6n@icloud.com>\nLanguage-Team: Chinese (Traditional Han script) <https://translate.cacti.net/projects/cacti/audit/zh_Hant/>\nLanguage: zh-TW\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=1; plural=0;\nX-Generator: Weblate 5.11.4\n"
+msgstr ""
+"Project-Id-Version: \n"
+"Report-Msgid-Bugs-To: developers@cacti.net\n"
+"POT-Creation-Date: 2026-12-10 17:04-0500\n"
+"PO-Revision-Date: 2026-11-26 01:18+0000\n"
+"Last-Translator: Thomas Vincent <balder.infuser.6n@icloud.com>\n"
+"Language-Team: Chinese (Traditional Han script) <https://translate.cacti.net/projects/cacti/audit/zh_Hant/>\n"
+"Language: zh-TW\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"X-Generator: Weblate 5.11.4\n"
 
 #: audit.php
 msgid "Syslog test record was written to the local socket. Receiver storage is unconfirmed."
@@ -359,9 +371,20 @@ msgid "Authentication auditing was not enabled. Run the audit_auth_indexes.php C
 msgstr "未啟用驗證稽核。請先執行 audit_auth_indexes.php CLI 維護命令。"
 
 #: includes/functions.php
+#, fuzzy, php-format
+#| msgid "External Audit Log File Path"
+msgid "The External Audit Log File Path was not saved: %s"
+msgstr "外部稽核記錄檔路徑"
+
+#: includes/functions.php
 #, php-format
 msgid "Remote Syslog settings were not saved: %s"
 msgstr "未能儲存遠端 Syslog 設定：%s"
+
+#: setup.php
+#, php-format
+msgid "Audit requires PHP %s or later; this server runs PHP %s."
+msgstr ""
 
 #: setup.php
 msgid "Audit Log User"
@@ -469,8 +492,8 @@ msgid "External Audit Log File Path"
 msgstr "外部稽核記錄檔路徑"
 
 #: setup.php
-msgid "Enter the path to the external audit log file."
-msgstr "輸入外部審核日誌檔的路徑。"
+msgid "Enter the absolute path to the external audit log file. It must end in .log, and when it is inside the Cacti directory it must be in the Cacti log directory."
+msgstr ""
 
 #: setup.php
 msgid "Authentication Auditing"
@@ -707,6 +730,9 @@ msgstr "稽核"
 #: setup.php
 msgid "Audit Event Log"
 msgstr "審核事件日誌"
+
+#~ msgid "Enter the path to the external audit log file."
+#~ msgstr "輸入外部審核日誌檔的路徑。"
 
 #, php-format
 #~ msgid "Audit Log Purged by %s"
