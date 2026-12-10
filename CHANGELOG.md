@@ -3,7 +3,9 @@
 Documentation update (unreleased): Refresh README release/source compatibility,
 installation guidance and source-checked behavior.
 
---- develop ---
+--- 2.0 ---
+* issue#123: Coordinate the one-time activation of authentication auditing through Cacti's process registry only on a Cacti whose registry records the host of each entry (1.3.0/develop, and 1.2.x once Cacti/cacti#9360 is released); elsewhere, including hand-converted 1.2.29-1.2.31 tables, keep GET_LOCK(), since 1.2.x poller maintenance removes entries other hosts hold. Release a held entry from a shutdown function as well, shorten its expiry from 300 to 30 seconds, and drop the unused local-pid probe
+* issue#66: Require PHP 8.2 explicitly: on an older PHP, setup.php no longer loads the PHP 8 includes, so installing reports the requirement and Cacti keeps the plugin from being enabled instead of failing with a parse error
 * dev: On Cacti 1.2.32 and later, the one-time activation of authentication auditing coordinates through Cacti's process registry instead of GET_LOCK(), so it stays exclusive on a database cluster where named locks are granted per node; on Cacti 1.2.29 to 1.2.31 the registry is used once the processes table has been converted to InnoDB as the README describes, and otherwise the named lock is kept; a holder releases only the registry row it won, by its id (Cacti/plugin_syslog#502)
 * dev: Batch permission changes in plugin CI and fail the log check when the Cacti log is missing or unreadable.
 * issue#108: Fix duplicated word and spacing in the `audit_log_external_path` setting label (`External Audit Log File Path`), refresh `locales/po/cacti.pot`, and remove orphan `locales/LC_MESSAGES/ka.mo`

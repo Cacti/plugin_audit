@@ -98,16 +98,16 @@ it('keeps the required schema and replication requirements', function () use ($s
 	}
 });
 
-it('ships authentication auditing through the 1.7 upgrade path', function () {
+it('ships authentication auditing through the 2.0 upgrade path', function () {
 	$info      = parse_ini_file(realpath(__DIR__ . '/../../INFO'), true);
 	$changelog = plugin_test_read_source('CHANGELOG.md');
 
-	expect($info['info']['version'] ?? null)->toBe('1.7');
-	expect($changelog)->toContain('--- 1.7 ---');
+	expect($info['info']['version'] ?? null)->toBe('2.0');
+	expect($changelog)->toContain('--- 2.0 ---');
 });
 
 it('does not index core user_log on fresh installation while auditing is disabled', function () use ($setup) {
-	preg_match('/function plugin_audit_install\(\): void \{(?<body>.*?)\n\}/s', $setup, $install_match);
+	preg_match('/function plugin_audit_install\(\): bool \{(?<body>.*?)\n\}/s', $setup, $install_match);
 
 	expect($install_match['body'] ?? null)->not->toBeNull();
 	expect($install_match['body'])->not->toContain('audit_setup_user_log_indexes()');
