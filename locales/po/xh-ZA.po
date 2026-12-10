@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Cacti\n"
 "Report-Msgid-Bugs-To: developers@cacti.net\n"
-"POT-Creation-Date: 2026-09-30 21:27-0400\n"
+"POT-Creation-Date: 2026-12-10 17:04-0500\n"
 "PO-Revision-Date: 2026-11-24 19:00+0000\n"
 "Last-Translator: Thomas Vincent <balder.infuser.6n@icloud.com>\n"
 "Language-Team: Xhosa\n"
@@ -370,9 +370,20 @@ msgid "Authentication auditing was not enabled. Run the audit_auth_indexes.php C
 msgstr "Uphicotho loqinisekiso belungavulwanga. Qhuba umyalelo wolondolozo we-CLI i-audit_auth_indexes.php kuqala."
 
 #: includes/functions.php
+#, fuzzy, php-format
+#| msgid "External Audit Log File Path"
+msgid "The External Audit Log File Path was not saved: %s"
+msgstr "Indlela yeFayile yeLogi yoPhicotho lwaNgaphandle"
+
+#: includes/functions.php
 #, php-format
 msgid "Remote Syslog settings were not saved: %s"
 msgstr "Iisetingi ze-Syslog eKude azigcinwanga: %s"
+
+#: setup.php
+#, php-format
+msgid "Audit requires PHP %s or later; this server runs PHP %s."
+msgstr ""
 
 #: setup.php
 msgid "Audit Log User"
@@ -480,8 +491,8 @@ msgid "External Audit Log File Path"
 msgstr "Indlela yeFayile yeLogi yoPhicotho lwaNgaphandle"
 
 #: setup.php
-msgid "Enter the path to the external audit log file."
-msgstr "Faka indlela eya kwifayile yelogi yophicotho lwangaphandle."
+msgid "Enter the absolute path to the external audit log file. It must end in .log, and when it is inside the Cacti directory it must be in the Cacti log directory."
+msgstr ""
 
 #: setup.php
 msgid "Authentication Auditing"
@@ -719,3 +730,5 @@ msgstr "Uphicotho"
 msgid "Audit Event Log"
 msgstr "Ilogi yeZiganeko zoPhicotho"
 
+#~ msgid "Enter the path to the external audit log file."
+#~ msgstr "Faka indlela eya kwifayile yelogi yophicotho lwangaphandle."
