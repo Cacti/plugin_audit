@@ -196,7 +196,9 @@ it('checks the external log directory both as written and as resolved', function
 		expect(audit_external_log_path_error($plugin . '/audit.log'))->toBe('Destination inside the Cacti directory must be in its log directory.')
 			->and(audit_external_log_path_error($outside . '/audit.log'))->toBe('')
 			->and(audit_external_log_path_error($log_dir . '/audit.log'))->toBe('')
-			->and(audit_lexical_path('C:\\cacti\\.\\log\\..\\log//'))->toBe('C:/cacti/log');
+			->and(audit_lexical_path('C:\\cacti\\.\\log\\..\\log//'))->toBe('C:/cacti/log')
+			// realpath() of a missing directory is cast to '', which must stay empty rather than become '/'.
+			->and(audit_lexical_path(''))->toBe('');
 	} finally {
 		unlink($plugin);
 
