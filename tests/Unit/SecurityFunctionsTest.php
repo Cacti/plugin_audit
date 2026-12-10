@@ -195,16 +195,32 @@ it('redacts credential-like field names the keyword list used to miss', function
 	expect(audit_redact_sensitive_data([$name => 'hunter2']))->toBe([$name => '[REDACTED]']);
 })->with(['pwd', 'dbpw', 'db_pw', 'snmp_readstring', 'snmp_writestring', 'privkey', 'ssh_priv_key']);
 
+// An unauthenticated POST can carry many value_<id> fields; they must not each cost a query.
+it('looks up every custom data input value in one bounded query', function () {
+	audit_test_reset_db_mocks();
+	audit_test_mock_db('db_fetch_assoc_prepared', 'FROM data_input_fields', []);
+
+	$post = [];
+
+	foreach (range(20001, 21200) as $id) {
+		$post['value_' . $id] = 'x';
+	}
+
+	$redacted = audit_redact_sensitive_data($post);
+	$queries  = array_values(array_filter($GLOBALS['__test_db_calls'], fn ($call) => str_contains($call['sql'], 'FROM data_input_fields')));
+
+	expect($queries)->toHaveCount(1)
+		->and($queries[0]['params'])->toHaveCount(1000)
+		->and(array_unique(array_values($redacted)))->toBe(['[REDACTED]']);
+});
+
 it('redacts a custom data input value by the name of its data input field', function () {
 	audit_test_reset_db_mocks();
-	audit_test_mock_db('db_fetch_row_prepared', 'FROM data_input_fields', function (string $sql, array $params): array|false {
-		return match ($params[0]) {
-			9001    => ['name' => 'MySQL Password', 'data_name' => 'mysql_pass'],
-			9002    => ['name' => 'Hostname', 'data_name' => 'hostname'],
-			9003    => ['name' => 'Secret Thing', 'data_name' => 'thing'],
-			default => false,
-		};
-	});
+	audit_test_mock_db('db_fetch_assoc_prepared', 'FROM data_input_fields', [
+		['id' => '9001', 'name' => 'MySQL Password', 'data_name' => 'mysql_pass'],
+		['id' => '9002', 'name' => 'Hostname', 'data_name' => 'hostname'],
+		['id' => '9003', 'name' => 'Secret Thing', 'data_name' => 'thing'],
+	]);
 
 	expect(audit_redact_sensitive_data([
 		'value_9001' => 'hunter2',

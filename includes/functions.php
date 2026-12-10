@@ -264,27 +264,57 @@ function audit_is_sensitive_name(string $name): int|false {
 /**
  * Whether a Cacti data input field holds a credential, judged by its name
  * and data name. A field that cannot be read is treated as sensitive, since
- * its value cannot be shown to be harmless. Answers are cached per request.
+ * its value cannot be shown to be harmless.
  *
  * @param int $id The data_input_fields id.
  *
  * @return bool
  */
 function audit_is_sensitive_input_field(int $id): bool {
+	return audit_input_fields_sensitivity([$id])[$id];
+}
+
+/**
+ * Whether each of the given data input fields holds a credential, looked up
+ * in one query and cached for the request. At most 1000 uncached ids are
+ * looked up per call; any further id is treated as sensitive unread, so a
+ * request cannot multiply the queries this makes.
+ *
+ * @param array<int,int> $ids The data_input_fields ids.
+ *
+ * @return array<int,bool> Sensitivity keyed by id.
+ */
+function audit_input_fields_sensitivity(array $ids): array {
 	static $cache = [];
 
-	if (!isset($cache[$id])) {
-		$field = db_fetch_row_prepared('SELECT name, data_name
-			FROM data_input_fields
-			WHERE id = ?',
-			[$id]);
+	$ids      = array_values(array_unique(array_map('intval', $ids)));
+	$uncached = array_values(array_diff($ids, array_keys($cache)));
+	$pending  = array_slice($uncached, 0, 1000);
 
-		$cache[$id] = !is_array($field) || $field === []
-			|| audit_is_sensitive_name((string) ($field['data_name'] ?? '')) !== 0
-			|| audit_is_sensitive_name((string) ($field['name'] ?? '')) !== 0;
+	// Ids past the bound, and ids the query does not return, stay redacted.
+	foreach ($uncached as $id) {
+		$cache[$id] = true;
 	}
 
-	return $cache[$id];
+	if ($pending !== []) {
+		$rows = db_fetch_assoc_prepared('SELECT id, name, data_name
+			FROM data_input_fields
+			WHERE id IN (' . implode(', ', array_fill(0, count($pending), '?')) . ')',
+			$pending);
+
+		foreach (is_array($rows) ? $rows : [] as $row) {
+			$cache[(int) $row['id']] = audit_is_sensitive_name((string) ($row['data_name'] ?? '')) !== 0
+				|| audit_is_sensitive_name((string) ($row['name'] ?? '')) !== 0;
+		}
+	}
+
+	$sensitivity = [];
+
+	foreach ($ids as $id) {
+		$sensitivity[$id] = $cache[$id] ?? true;
+	}
+
+	return $sensitivity;
 }
 
 /**
@@ -305,7 +335,19 @@ function audit_redact_sensitive_data(mixed $data): mixed {
 		return $data;
 	}
 
-	$redacted = [];
+	$redacted  = [];
+	$input_ids = [];
+
+	foreach (array_keys($data) as $key) {
+		if (preg_match('/^value_([0-9]+)$/', (string) $key, $matches)) {
+			$input_ids[] = (int) $matches[1];
+		}
+	}
+
+	// One bounded lookup for every custom data input value in this array.
+	if ($input_ids !== []) {
+		audit_input_fields_sensitivity($input_ids);
+	}
 
 	foreach ($data as $key => $value) {
 		if (audit_is_sensitive_key($key)) {
