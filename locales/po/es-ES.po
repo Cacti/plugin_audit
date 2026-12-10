@@ -371,10 +371,9 @@ msgid "Authentication auditing was not enabled. Run the audit_auth_indexes.php C
 msgstr "La auditoría de autenticación no se habilitó. Ejecute primero el comando de mantenimiento CLI audit_auth_indexes.php."
 
 #: includes/functions.php
-#, fuzzy, php-format
-#| msgid "External Audit Log File Path"
+#, php-format
 msgid "The External Audit Log File Path was not saved: %s"
-msgstr "Ruta del archivo de registro de auditoría externo"
+msgstr ""
 
 #: includes/functions.php
 #, php-format

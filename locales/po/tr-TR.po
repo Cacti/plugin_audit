@@ -371,10 +371,9 @@ msgid "Authentication auditing was not enabled. Run the audit_auth_indexes.php C
 msgstr "Kimlik doğrulama denetimi etkinleştirilmedi. Önce audit_auth_indexes.php CLI bakım komutunu çalıştırın."
 
 #: includes/functions.php
-#, fuzzy, php-format
-#| msgid "External Audit Log File Path"
+#, php-format
 msgid "The External Audit Log File Path was not saved: %s"
-msgstr "Harici Denetim Günlüğü Dosya Yolu"
+msgstr ""
 
 #: includes/functions.php
 #, php-format

@@ -371,10 +371,9 @@ msgid "Authentication auditing was not enabled. Run the audit_auth_indexes.php C
 msgstr "Kiểm tra xác thực chưa được bật. Hãy chạy lệnh bảo trì CLI audit_auth_indexes.php trước."
 
 #: includes/functions.php
-#, fuzzy, php-format
-#| msgid "External Audit Log File Path"
+#, php-format
 msgid "The External Audit Log File Path was not saved: %s"
-msgstr "Đường dẫn tệp nhật ký kiểm toán bên ngoài"
+msgstr ""
 
 #: includes/functions.php
 #, php-format
