@@ -324,42 +324,65 @@ function audit_input_fields_sensitivity(array $ids): array {
  * log. Called from audit_record_event() and this plugin's CLI/request
  * capture functions before storing submitted data.
  *
- * @param mixed $data The data to redact; non-array values are returned
- *                    unchanged.
+ * @param mixed $data     The data to redact; non-array values are returned
+ *                        unchanged.
+ * @param bool  $resolved Whether the data input fields named anywhere in
+ *                        $data were already looked up; true on recursion.
  *
  * @return mixed The redacted data, or the original value when $data is
  *               not an array.
  */
-function audit_redact_sensitive_data(mixed $data): mixed {
+function audit_redact_sensitive_data(mixed $data, bool $resolved = false): mixed {
 	if (!is_array($data)) {
 		return $data;
 	}
 
-	$redacted  = [];
-	$input_ids = [];
+	// One bounded lookup for every custom data input value in the whole tree,
+	// so nesting the fields in sibling arrays can not multiply the queries.
+	if (!$resolved) {
+		$input_ids = audit_input_field_ids($data);
 
-	foreach (array_keys($data) as $key) {
-		if (preg_match('/^value_([0-9]+)$/', (string) $key, $matches)) {
-			$input_ids[] = (int) $matches[1];
+		if ($input_ids !== []) {
+			audit_input_fields_sensitivity($input_ids);
 		}
 	}
 
-	// One bounded lookup for every custom data input value in this array.
-	if ($input_ids !== []) {
-		audit_input_fields_sensitivity($input_ids);
-	}
+	$redacted = [];
 
 	foreach ($data as $key => $value) {
 		if (audit_is_sensitive_key($key)) {
 			$redacted[$key] = '[REDACTED]';
 		} elseif (is_array($value)) {
-			$redacted[$key] = audit_redact_sensitive_data($value);
+			$redacted[$key] = audit_redact_sensitive_data($value, true);
 		} else {
 			$redacted[$key] = audit_redact_sensitive_value($value);
 		}
 	}
 
 	return $redacted;
+}
+
+/**
+ * The data input field ids of every value_<id> key anywhere in a tree.
+ *
+ * @param array $data The submitted data.
+ *
+ * @return array<int,int>
+ */
+function audit_input_field_ids(array $data): array {
+	$ids = [];
+
+	foreach ($data as $key => $value) {
+		if (preg_match('/^value_([0-9]+)$/', (string) $key, $matches)) {
+			$ids[] = (int) $matches[1];
+		}
+
+		if (is_array($value)) {
+			array_push($ids, ...audit_input_field_ids($value));
+		}
+	}
+
+	return $ids;
 }
 
 /**

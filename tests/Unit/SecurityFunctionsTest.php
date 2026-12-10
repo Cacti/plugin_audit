@@ -214,6 +214,25 @@ it('looks up every custom data input value in one bounded query', function () {
 		->and(array_unique(array_values($redacted)))->toBe(['[REDACTED]']);
 });
 
+// Nesting the fields in sibling arrays must not turn the one lookup back into one per array.
+it('looks up custom data input values nested across sibling arrays in one query', function () {
+	audit_test_reset_db_mocks();
+	audit_test_mock_db('db_fetch_assoc_prepared', 'FROM data_input_fields', []);
+
+	$post = [];
+
+	foreach (range(22001, 22300) as $id) {
+		$post['g' . $id] = ['value_' . $id => 'x', 'deeper' => ['value_' . ($id + 1000) => 'y']];
+	}
+
+	$redacted = audit_redact_sensitive_data($post);
+	$queries  = array_values(array_filter($GLOBALS['__test_db_calls'], fn ($call) => str_contains($call['sql'], 'FROM data_input_fields')));
+
+	expect($queries)->toHaveCount(1)
+		->and($queries[0]['params'])->toHaveCount(600)
+		->and($redacted['g22001'])->toBe(['value_22001' => '[REDACTED]', 'deeper' => ['value_23001' => '[REDACTED]']]);
+});
+
 it('redacts a custom data input value by the name of its data input field', function () {
 	audit_test_reset_db_mocks();
 	audit_test_mock_db('db_fetch_assoc_prepared', 'FROM data_input_fields', [
