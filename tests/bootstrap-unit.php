@@ -211,8 +211,40 @@ if (!function_exists('db_execute_prepared')) {
 	 * @return bool
 	 */
 	function db_execute_prepared($sql, $params = []) {
-		return audit_test_db_result('db_execute_prepared', $sql, $params, true);
+		$unmatched = new stdClass();
+		$result    = audit_test_db_result('db_execute_prepared', $sql, $params, $unmatched);
+
+		if ($result !== $unmatched) {
+			return $result;
+		}
+
+		return str_contains((string) $sql, 'AND value <> ?') ? audit_test_settings_update($sql, $params) : true;
 	}
+}
+
+/**
+ * Applies a conditional settings update (SET value = ? WHERE name = ? AND
+ * value <> ?) to the stubbed settings, reporting through db_affected_rows()
+ * whether it changed the row.
+ *
+ * @param string $sql    The UPDATE statement.
+ * @param array  $params The value, name, and value that blocks the update.
+ *
+ * @return bool
+ */
+function audit_test_settings_update($sql, array $params): bool {
+	if (count($params) === 3) {
+		[$value, $name, $unless] = $params;
+		$changed                 = ($GLOBALS['__test_config_options'][$name] ?? '') !== $unless;
+
+		if ($changed) {
+			$GLOBALS['__test_config_options'][$name] = $value;
+		}
+
+		audit_test_set_affected_rows($changed ? 1 : 0);
+	}
+
+	return true;
 }
 
 if (!function_exists('db_fetch_assoc')) {
@@ -574,7 +606,9 @@ if (!function_exists('is_realm_allowed')) {
 	 *
 	 * @return bool
 	 */
-	function is_realm_allowed($realm) {
+	function is_realm_allowed($realm, $check_user = false) {
+		$GLOBALS['__test_realm_checks'][] = [$realm, $check_user];
+
 		return true;
 	}
 }

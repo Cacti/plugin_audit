@@ -268,8 +268,11 @@ it('allows object lookups only for a logged-in user holding the page realm', fun
 		expect(audit_request_page_allowed('host.php'))->toBeFalse();
 
 		$_SESSION = ['sess_user_id' => 5];
+		$GLOBALS['__test_realm_checks'] = [];
 		expect(audit_request_page_allowed('host.php'))->toBeTrue()
-			->and(audit_request_page_allowed('unmapped.php'))->toBeFalse();
+			->and(audit_request_page_allowed('unmapped.php'))->toBeFalse()
+			// The user id selects core's side-effect-free check instead of the session upkeep that can exit.
+			->and($GLOBALS['__test_realm_checks'])->toBe([[3, 5]]);
 	} finally {
 		$user_auth_realm_filenames = $saved_realms;
 		$_SESSION                  = $saved_session;

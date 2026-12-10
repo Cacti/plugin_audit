@@ -143,6 +143,10 @@ function &audit_auth_test_environment(): array {
 			}
 		}
 
+		if (str_starts_with($sql, 'UPDATE settings') && str_contains($sql, 'AND value <> ?')) {
+			return audit_test_settings_update($sql, $params);
+		}
+
 		if (str_contains($sql, 'INSERT INTO audit_log')) {
 			$details  = json_decode((string) ($params[24] ?? ''), true);
 			$username = is_array($details) ? (string) ($details['username'] ?? '') : '';
@@ -1154,5 +1158,24 @@ describe('auth log activation lock', function () use ($activation_outcomes) {
 		expect(audit_auth_test_activate())->toBeNull()
 			->and($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toBe('off')
 			->and(audit_auth_test_named_locks())->toBe(["SELECT GET_LOCK('audit_auth_log_activation', 5)"]);
+	});
+
+	// The lock can expire while its holder stalls; a successor that published meanwhile must keep its watermark.
+	it('publishes nothing when a successor activated while this holder stalled', function () {
+		audit_auth_test_environment();
+		audit_test_task_registry();
+		audit_test_mock_db('db_execute_prepared', 'UPDATE settings', function (): bool {
+			audit_test_set_config_option('audit_auth_log_last_state', 'on');
+			audit_test_set_config_option('audit_user_log_watermark_epoch', '777');
+			audit_test_set_config_option('audit_user_log_activation_epoch', '777');
+			audit_test_set_affected_rows(0);
+
+			return true;
+		});
+
+		expect(audit_auth_test_activate())->toBeNull()
+			->and($GLOBALS['__test_config_options']['audit_user_log_watermark_epoch'])->toBe('777')
+			->and($GLOBALS['__test_config_options']['audit_user_log_activation_epoch'])->toBe('777')
+			->and(audit_test_task_releases())->toBe([[41, 'audit', 'auth_log_activation', 0]]);
 	});
 });

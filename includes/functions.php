@@ -1907,6 +1907,26 @@ function audit_task_unlock(string $task, int $taskid): void {
 }
 
 /**
+ * Atomically move authentication auditing to 'on'; true only for the one
+ * caller whose update made the change.
+ *
+ * @return bool
+ */
+function audit_claim_auth_log_activation(): bool {
+	db_execute_prepared('INSERT IGNORE INTO settings (name, value)
+		VALUES (?, ?)',
+		['audit_auth_log_last_state', 'off']);
+
+	db_execute_prepared('UPDATE settings
+		SET value = ?
+		WHERE name = ?
+		AND value <> ?',
+		['on', 'audit_auth_log_last_state', 'on']);
+
+	return db_affected_rows() > 0;
+}
+
+/**
  * Poll Cacti's user_log table for new login/logout/token/password-change
  * outcomes and record them as audit events. The user_log table is the
  * authoritative source across all auth methods (local, LDAP, basic, domains)
@@ -1994,6 +2014,14 @@ function audit_poll_user_log(): void {
 			if ($activation_epoch <= 0) {
 				audit_report_ingestion_unavailable('database_clock_unavailable');
 
+				return;
+			}
+
+			// The lock can expire while its holder stalls, so publishing is a
+			// compare-and-set: only the holder that moves the state to 'on'
+			// writes the watermark, and a holder overtaken by a successor
+			// writes nothing.
+			if (!audit_claim_auth_log_activation()) {
 				return;
 			}
 
@@ -2613,7 +2641,9 @@ function audit_request_page_allowed(string $page): bool {
 
 	$realm = (int) ($user_auth_realm_filenames[$page] ?? 0);
 
-	return $realm > 0 && is_realm_allowed($realm);
+	// Passing the user id skips the session-cache upkeep, which can print a
+	// redirect marker and exit before this request is audited.
+	return $realm > 0 && is_realm_allowed($realm, (int) $_SESSION['sess_user_id']);
 }
 
 /**
