@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Cacti\n"
 "Report-Msgid-Bugs-To: developers@cacti.net\n"
-"POT-Creation-Date: 2026-09-30 21:27-0400\n"
+"POT-Creation-Date: 2026-12-10 17:04-0500\n"
 "PO-Revision-Date: 2026-11-24 19:00+0000\n"
 "Last-Translator: Thomas Vincent <balder.infuser.6n@icloud.com>\n"
 "Language-Team: Somali\n"
@@ -370,9 +370,20 @@ msgid "Authentication auditing was not enabled. Run the audit_auth_indexes.php C
 msgstr "Hantidhawrka xaqiijinta lama hawlgelin. Marka hore socodsii amarka dayactirka CLI ee audit_auth_indexes.php."
 
 #: includes/functions.php
+#, fuzzy, php-format
+#| msgid "External Audit Log File Path"
+msgid "The External Audit Log File Path was not saved: %s"
+msgstr "Jidka Faylka Diiwaanka Hanti-dhawrka Dibadda"
+
+#: includes/functions.php
 #, php-format
 msgid "Remote Syslog settings were not saved: %s"
 msgstr "Dejinta Syslog Fog lama keydin: %s"
+
+#: setup.php
+#, php-format
+msgid "Audit requires PHP %s or later; this server runs PHP %s."
+msgstr ""
 
 #: setup.php
 msgid "Audit Log User"
@@ -480,8 +491,8 @@ msgid "External Audit Log File Path"
 msgstr "Jidka Faylka Diiwaanka Hanti-dhawrka Dibadda"
 
 #: setup.php
-msgid "Enter the path to the external audit log file."
-msgstr "Geli jidka faylka diiwaanka hubinta dibadda."
+msgid "Enter the absolute path to the external audit log file. It must end in .log, and when it is inside the Cacti directory it must be in the Cacti log directory."
+msgstr ""
 
 #: setup.php
 msgid "Authentication Auditing"
@@ -719,3 +730,5 @@ msgstr "Hantidhawr"
 msgid "Audit Event Log"
 msgstr "Diiwaanka Dhacdooyinka Hantidhawrka"
 
+#~ msgid "Enter the path to the external audit log file."
+#~ msgstr "Geli jidka faylka diiwaanka hubinta dibadda."
