@@ -1973,12 +1973,12 @@ function audit_swap_auth_log_state(string $expected, string $state): bool {
  * @param string $name  The setting name.
  * @param int    $epoch The epoch to raise it to.
  *
- * @return void
+ * @return bool Whether the write succeeded.
  */
-function audit_raise_epoch_setting(string $name, int $epoch): void {
+function audit_raise_epoch_setting(string $name, int $epoch): bool {
 	// A value that is not a plain integer is replaced, so the casts never meet
 	// one, which strict SQL mode would reject.
-	db_execute_prepared('INSERT INTO settings (name, value)
+	return (bool) db_execute_prepared('INSERT INTO settings (name, value)
 		VALUES (?, ?)
 		ON DUPLICATE KEY UPDATE value = IF(value REGEXP \'^[0-9]+$\', GREATEST(CAST(value AS UNSIGNED), CAST(VALUES(value) AS UNSIGNED)), VALUES(value))',
 		[$name, (string) $epoch]);
@@ -2093,10 +2093,14 @@ function audit_poll_user_log(): void {
 				return;
 			}
 
-			audit_raise_epoch_setting('audit_user_log_watermark_epoch', $activation_epoch);
-			audit_raise_epoch_setting('audit_user_log_activation_epoch', $activation_epoch);
-
-			audit_swap_auth_log_state($claim, 'on');
+			// Publish only once both epochs are written; otherwise the claim stays
+			// unfinished and the next cycle redoes it.
+			if (audit_raise_epoch_setting('audit_user_log_watermark_epoch', $activation_epoch) &&
+				audit_raise_epoch_setting('audit_user_log_activation_epoch', $activation_epoch)) {
+				audit_swap_auth_log_state($claim, 'on');
+			} else {
+				audit_report_ingestion_unavailable('activation_epoch_write_failed');
+			}
 		} finally {
 			if ($registered !== null) {
 				audit_task_unlock('auth_log_activation', 0);

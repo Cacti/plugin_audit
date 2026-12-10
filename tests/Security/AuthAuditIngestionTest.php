@@ -1160,6 +1160,35 @@ describe('auth log activation lock', function () use ($activation_outcomes) {
 			->and(audit_auth_test_named_locks())->toBe(["SELECT GET_LOCK('audit_auth_log_activation', 5)"]);
 	});
 
+	// A failed epoch write must leave the claim unfinished, not publish an activation over an old floor.
+	it('does not publish activation when an epoch write fails, and retries next cycle', function () {
+		$state = &audit_auth_test_environment();
+		audit_test_task_registry();
+		audit_test_set_config_option('audit_auth_log_last_state', 'off');
+		audit_test_set_config_option('audit_user_log_activation_epoch', '5');
+
+		$failing = true;
+		audit_test_mock_db('db_execute_prepared', 'GREATEST(', function (string $sql, array $params) use (&$failing): bool {
+			if ($failing && $params[0] === 'audit_user_log_activation_epoch') {
+				return false;
+			}
+
+			return audit_test_settings_update($sql, $params);
+		});
+
+		audit_poll_user_log();
+
+		expect($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toStartWith('activating:')
+			->and($GLOBALS['__test_config_options']['audit_user_log_activation_epoch'])->toBe('5')
+			->and($state['recorded_events'])->toHaveCount(1);
+
+		$failing = false;
+		audit_poll_user_log();
+
+		expect($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toBe('on')
+			->and($GLOBALS['__test_config_options']['audit_user_log_activation_epoch'])->not->toBe('5');
+	});
+
 	// A holder paused after its claim must not undo a successor's activation when it resumes.
 	it('keeps a successor activation when a paused holder resumes after its claim', function () {
 		$state = &audit_auth_test_environment();
