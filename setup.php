@@ -22,7 +22,35 @@
  +-------------------------------------------------------------------------+
 */
 
-require_once(__DIR__ . '/includes/database.php');
+/* Audit needs PHP 8.2: setup.php itself stays parseable on older PHP so that
+ * Cacti can report the requirement, while its includes are only loaded where
+ * their syntax parses (Cacti/plugin_audit#66). */
+if (audit_php_supported()) {
+	require_once(__DIR__ . '/includes/database.php');
+}
+
+/**
+ * Whether this PHP meets Audit's PHP 8.2 floor. Unit tests put a stand-in
+ * version in $GLOBALS['audit_test_php_version_id'].
+ *
+ * @return bool
+ */
+function audit_php_supported(): bool {
+	return ($GLOBALS['audit_test_php_version_id'] ?? PHP_VERSION_ID) >= 80200;
+}
+
+/**
+ * Log and display that this PHP is too old for Audit.
+ *
+ * @return void
+ */
+function audit_php_unsupported_notice(): void {
+	cacti_log(sprintf('ERROR: Audit requires PHP 8.2 or later; this server runs PHP %s', PHP_VERSION), false, 'AUDIT');
+
+	if (function_exists('raise_message')) {
+		raise_message('audit_php_version', __('Audit requires PHP %s or later; this server runs PHP %s.', '8.2', PHP_VERSION, 'audit'), MESSAGE_LEVEL_ERROR);
+	}
+}
 
 /**
  * Return the CSP nonce attribute for inline <script> tags, safely across
@@ -40,7 +68,9 @@ function plugin_audit_csp_nonce(): string {
 	return '';
 }
 
-include_once(__DIR__ . '/includes/functions.php');
+if (audit_php_supported()) {
+	include_once(__DIR__ . '/includes/functions.php');
+}
 
 /**
  * Installs the Audit plugin: registers its Cacti hooks (config_arrays,
@@ -51,9 +81,14 @@ include_once(__DIR__ . '/includes/functions.php');
  * and default settings. Invoked by Cacti's plugin architecture when an
  * administrator installs this plugin from Console > Plugin Management.
  *
- * @return void
+ * @return bool False when this PHP is older than Audit requires.
  */
-function plugin_audit_install(): void {
+function plugin_audit_install(): bool {
+	if (!audit_php_supported()) {
+		audit_php_unsupported_notice();
+
+		return false;
+	}
 	api_plugin_register_hook('audit', 'config_arrays',        'audit_config_arrays',        'setup.php');
 	api_plugin_register_hook('audit', 'config_settings',      'audit_config_settings',      'setup.php');
 	api_plugin_register_hook('audit', 'config_insert',        'audit_config_insert',        'setup.php');
@@ -72,6 +107,8 @@ function plugin_audit_install(): void {
 
 	audit_setup_table();
 	audit_persist_auth_defaults();
+
+	return true;
 }
 
 /**
@@ -260,6 +297,12 @@ function audit_owned_setting_names(): array {
  *              (or were never owned by this plugin).
  */
 function plugin_audit_uninstall(): bool {
+	if (!audit_php_supported()) {
+		audit_php_unsupported_notice();
+
+		return false;
+	}
+
 	// Static DDL contains no values to bind; data deletion below remains prepared.
 	$indexes_removed = audit_remove_user_log_indexes();
 	db_execute('DROP TABLE IF EXISTS audit_user_log_state');
@@ -294,13 +337,13 @@ function audit_is_console_page(string $url): bool {
 }
 
 /**
- * Verifies the plugin's configuration; currently a no-op placeholder.
- * Invoked by Cacti's plugin architecture on relevant page loads.
+ * Verifies the plugin can run: Cacti keeps the plugin in "needs
+ * configuration", and will not enable it, while this is false.
  *
- * @return bool Always returns true.
+ * @return bool False when this PHP is older than Audit requires.
  */
 function plugin_audit_check_config(): bool {
-	return true;
+	return audit_php_supported();
 }
 
 /**

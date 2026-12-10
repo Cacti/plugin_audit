@@ -63,3 +63,24 @@ it('registers every hook audit depends on, its realms, provisions its tables, an
 	expect($GLOBALS['__test_config_options']['audit_auth_log_enabled'])->toBe('off');
 	expect($GLOBALS['__test_config_options']['audit_user_log_batch_size'])->toBe('1000');
 });
+
+// Cacti/plugin_audit#66: an older PHP gets a message instead of a parse error or a half install.
+it('refuses to install, uninstall, or enable on PHP older than 8.2', function () {
+	$GLOBALS['audit_test_php_version_id'] = 80199;
+
+	try {
+		expect(plugin_audit_install())->toBeFalse()
+			->and(plugin_audit_uninstall())->toBeFalse()
+			->and(plugin_audit_check_config())->toBeFalse()
+			->and($GLOBALS['__test_registered_hooks'])->toBe([])
+			->and($GLOBALS['__test_registered_realms'])->toBe([])
+			->and($GLOBALS['__test_db_calls'])->toBe([])
+			->and($GLOBALS['__test_logs'])->toHaveCount(2)
+			->and($GLOBALS['__test_logs'][0])->toContain('Audit requires PHP 8.2 or later');
+	} finally {
+		unset($GLOBALS['audit_test_php_version_id']);
+	}
+
+	expect(plugin_audit_install())->toBeTrue()
+		->and(plugin_audit_check_config())->toBeTrue();
+});
