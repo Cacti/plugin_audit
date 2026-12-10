@@ -1967,6 +1967,24 @@ function audit_swap_auth_log_state(string $expected, string $state): bool {
 }
 
 /**
+ * Raise an epoch setting to at least the given value in one statement, so a
+ * late write of an older epoch leaves a newer one in place.
+ *
+ * @param string $name  The setting name.
+ * @param int    $epoch The epoch to raise it to.
+ *
+ * @return void
+ */
+function audit_raise_epoch_setting(string $name, int $epoch): void {
+	// A value that is not a plain integer is replaced, so the casts never meet
+	// one, which strict SQL mode would reject.
+	db_execute_prepared('INSERT INTO settings (name, value)
+		VALUES (?, ?)
+		ON DUPLICATE KEY UPDATE value = IF(value REGEXP \'^[0-9]+$\', GREATEST(CAST(value AS UNSIGNED), CAST(VALUES(value) AS UNSIGNED)), VALUES(value))',
+		[$name, (string) $epoch]);
+}
+
+/**
  * Poll Cacti's user_log table for new login/logout/token/password-change
  * outcomes and record them as audit events. The user_log table is the
  * authoritative source across all auth methods (local, LDAP, basic, domains)
@@ -2059,18 +2077,24 @@ function audit_poll_user_log(): void {
 
 			// The lock can expire while its holder stalls, so the transition is
 			// published by compare-and-set: claim it as 'activating:<epoch>',
-			// write both epochs, then move the claim to 'on'. Only 'on' starts
+			// raise both epochs, then move the claim to 'on'. Only 'on' starts
 			// ingestion, so an unfinished claim is redone by the next poller
 			// rather than read as an activation, and a holder overtaken by a
-			// successor's claim publishes nothing.
+			// successor's claim publishes nothing. Epochs only ever rise, and a
+			// successor never claims an epoch older than the claim it replaces,
+			// so a stalled holder's late writes can not undo a successor's.
+			if (str_starts_with($last_state, 'activating:')) {
+				$activation_epoch = max($activation_epoch, (int) substr($last_state, 11));
+			}
+
 			$claim = 'activating:' . $activation_epoch;
 
 			if (!audit_swap_auth_log_state($last_state, $claim)) {
 				return;
 			}
 
-			set_config_option('audit_user_log_watermark_epoch', (string) $activation_epoch);
-			set_config_option('audit_user_log_activation_epoch', (string) $activation_epoch);
+			audit_raise_epoch_setting('audit_user_log_watermark_epoch', $activation_epoch);
+			audit_raise_epoch_setting('audit_user_log_activation_epoch', $activation_epoch);
 
 			audit_swap_auth_log_state($claim, 'on');
 		} finally {

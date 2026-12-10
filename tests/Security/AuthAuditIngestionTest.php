@@ -143,7 +143,7 @@ function &audit_auth_test_environment(): array {
 			}
 		}
 
-		if (str_starts_with($sql, 'UPDATE settings') && str_contains($sql, 'AND value = ?')) {
+		if (audit_test_is_settings_write($sql)) {
 			return audit_test_settings_update($sql, $params);
 		}
 
@@ -1158,6 +1158,51 @@ describe('auth log activation lock', function () use ($activation_outcomes) {
 		expect(audit_auth_test_activate())->toBeNull()
 			->and($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toBe('off')
 			->and(audit_auth_test_named_locks())->toBe(["SELECT GET_LOCK('audit_auth_log_activation', 5)"]);
+	});
+
+	// A holder paused after its claim must not undo a successor's activation when it resumes.
+	it('keeps a successor activation when a paused holder resumes after its claim', function () {
+		$state = &audit_auth_test_environment();
+		audit_test_task_registry();
+		audit_test_set_config_option('audit_auth_log_last_state', 'off');
+
+		$successor = time() + 100;
+		$paused    = false;
+
+		audit_test_mock_db('db_execute_prepared', 'AND value = ?', function (string $sql, array $params) use (&$paused, $successor): bool {
+			audit_test_settings_update($sql, $params);
+
+			if (!$paused) {
+				// While this holder is paused its lease expires; a successor claims and publishes newer epochs.
+				$paused = true;
+				audit_test_set_config_option('audit_auth_log_last_state', 'on');
+				audit_test_set_config_option('audit_user_log_watermark_epoch', (string) ($successor + 50));
+				audit_test_set_config_option('audit_user_log_activation_epoch', (string) $successor);
+			}
+
+			return true;
+		});
+
+		audit_poll_user_log();
+
+		expect($paused)->toBeTrue()
+			->and($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toBe('on')
+			->and($GLOBALS['__test_config_options']['audit_user_log_watermark_epoch'])->toBe((string) ($successor + 50))
+			->and($GLOBALS['__test_config_options']['audit_user_log_activation_epoch'])->toBe((string) $successor)
+			->and($state['recorded_events'])->toBe([]);
+	});
+
+	it('never claims an epoch older than the abandoned claim it replaces', function () {
+		audit_auth_test_environment();
+		audit_test_task_registry();
+
+		$abandoned = time() + 1000;
+		audit_test_set_config_option('audit_auth_log_last_state', 'activating:' . $abandoned);
+
+		audit_poll_user_log();
+
+		expect($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toBe('on')
+			->and($GLOBALS['__test_config_options']['audit_user_log_activation_epoch'])->toBe((string) $abandoned);
 	});
 
 	// A holder that stopped between claiming and publishing must not leave an old watermark in force.

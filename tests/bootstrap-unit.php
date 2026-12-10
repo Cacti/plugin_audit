@@ -218,21 +218,43 @@ if (!function_exists('db_execute_prepared')) {
 			return $result;
 		}
 
-		return str_contains((string) $sql, 'AND value = ?') ? audit_test_settings_update($sql, $params) : true;
+		return audit_test_is_settings_write((string) $sql) ? audit_test_settings_update($sql, $params) : true;
 	}
 }
 
 /**
- * Applies a compare-and-set settings update (SET value = ? WHERE name = ?
- * AND value = ?) to the stubbed settings, reporting through
- * db_affected_rows() whether it changed the row.
+ * Whether a statement is one of the settings writes audit_test_settings_update()
+ * applies to the stubbed settings.
  *
- * @param string $sql    The UPDATE statement.
- * @param array  $params The new value, the name, and the expected value.
+ * @param string $sql The statement.
+ *
+ * @return bool
+ */
+function audit_test_is_settings_write(string $sql): bool {
+	return (str_starts_with($sql, 'UPDATE settings') && str_contains($sql, 'AND value = ?'))
+		|| (str_starts_with($sql, 'INSERT INTO settings') && str_contains($sql, 'GREATEST('));
+}
+
+/**
+ * Applies a settings write to the stubbed settings: a compare-and-set
+ * (SET value = ? WHERE name = ? AND value = ?), reporting through
+ * db_affected_rows() whether it changed the row, or a monotonic epoch upsert
+ * (VALUES (name, value) ... GREATEST), which keeps the larger value.
+ *
+ * @param string $sql    The statement.
+ * @param array  $params Its parameters.
  *
  * @return bool
  */
 function audit_test_settings_update($sql, array $params): bool {
+	if (str_contains($sql, 'GREATEST(')) {
+		[$name, $value] = $params;
+
+		$GLOBALS['__test_config_options'][$name] = (string) max((int) ($GLOBALS['__test_config_options'][$name] ?? 0), (int) $value);
+
+		return true;
+	}
+
 	if (count($params) === 3) {
 		[$value, $name, $expected] = $params;
 		$changed                   = ($GLOBALS['__test_config_options'][$name] ?? '') === $expected;
