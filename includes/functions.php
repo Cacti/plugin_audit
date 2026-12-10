@@ -2398,9 +2398,12 @@ function audit_settings_field_groups(array $post): array {
  * generic request-capture flow, before Cacti core processes the
  * settings save.
  *
+ * @param array|null $post The submitted POST fields; read from the request
+ *                         when null.
+ *
  * @return void
  */
-function audit_enforce_syslog_settings_request(): void {
+function audit_enforce_syslog_settings_request(?array $post = null): void {
 	$page   = basename($_SERVER['SCRIPT_NAME'] ?? '');
 	$method = $_SERVER['REQUEST_METHOD'] ?? '';
 
@@ -2408,7 +2411,7 @@ function audit_enforce_syslog_settings_request(): void {
 		return;
 	}
 
-	$post = filter_input_array(INPUT_POST, FILTER_UNSAFE_RAW);
+	$post ??= filter_input_array(INPUT_POST, FILTER_UNSAFE_RAW);
 	$post = is_array($post) ? $post : [];
 
 	if (($post['action'] ?? '') !== 'save' || ($post['tab'] ?? '') !== 'audit') {
@@ -2474,6 +2477,7 @@ function audit_enforce_syslog_settings_request(): void {
 	$path_error    = $external_path !== '' ? audit_external_log_path_error($external_path) : '';
 
 	if ($path_error !== '') {
+		// @codeCoverageIgnoreStart
 		raise_message(
 			'audit_external_log_path',
 			__('The External Audit Log File Path was not saved: %s', $path_error, 'audit'),
@@ -2481,6 +2485,7 @@ function audit_enforce_syslog_settings_request(): void {
 		);
 		header('Location: settings.php?tab=audit');
 		exit;
+		// @codeCoverageIgnoreEnd
 	}
 
 	$names = [
@@ -2547,6 +2552,28 @@ function audit_request_page_allowed(string $page): bool {
 }
 
 /**
+ * The bulk-action object ids and action a request submitted, for
+ * audit_process_page_data(). The config_insert hook runs before Cacti checks
+ * the login and the page's realm, so they are only decoded for a user Cacti
+ * will let use the page; otherwise no objects are looked up.
+ *
+ * @param array  $post The submitted POST fields.
+ * @param string $page The requested page's file name.
+ *
+ * @return array{0: array, 1: mixed} The selected ids, and the drp_action
+ *                                   value or false when none applies.
+ */
+function audit_request_selected_items(array $post, string $page): array {
+	if (!isset($post['selected_items']) || !is_string($post['selected_items']) || !audit_request_page_allowed($page)) {
+		return [[], false];
+	}
+
+	$selected_items = sanitize_unserialize_selected_items($post['selected_items']);
+
+	return [is_array($selected_items) ? $selected_items : [], $post['drp_action'] ?? false];
+}
+
+/**
  * Generic request-capture entry point: enforces Audit Settings save
  * protections, then (for otherwise-eligible requests) builds and inserts
  * an in-flight audit_log event from the current page/action/POST data
@@ -2598,18 +2625,7 @@ function audit_config_insert(): void {
 
 		$page = basename($_SERVER['SCRIPT_NAME']);
 
-		// This hook runs before Cacti checks the login and the page's realm, so
-		// object details are only resolved for a user Cacti will let use the page.
-		if (isset($post['selected_items']) && is_string($post['selected_items']) && audit_request_page_allowed($page)) {
-			$selected_items = function_exists('sanitize_unserialize_selected_items')
-				? sanitize_unserialize_selected_items($post['selected_items'])
-				: @unserialize(stripslashes($post['selected_items']), ['allowed_classes' => false]);
-			$selected_items = is_array($selected_items) ? $selected_items : [];
-			$drop_action    = $post['drp_action'] ?? false;
-		} else {
-			$selected_items = [];
-			$drop_action    = false;
-		}
+		[$selected_items, $drop_action] = audit_request_selected_items($post, $page);
 
 		$target_id   = $post['id'] ?? null;
 		$verifier    = audit_operation_verifier_for_request($page, $post);

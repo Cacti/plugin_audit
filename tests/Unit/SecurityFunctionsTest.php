@@ -29,6 +29,25 @@ if (!function_exists('api_plugin_user_realm_auth')) {
 	}
 }
 
+if (!function_exists('get_client_addr')) {
+	function get_client_addr(): string {
+		return '192.0.2.10';
+	}
+}
+
+if (!function_exists('sanitize_unserialize_selected_items')) {
+	// Cacti core's validation (lib/functions.php): a serialized array of numeric ids, or false.
+	function sanitize_unserialize_selected_items(string $items): array|false {
+		if (!preg_match('/^a:[0-9]+:{/', $items)) {
+			return false;
+		}
+
+		$items = unserialize($items, ['allowed_classes' => false]);
+
+		return is_array($items) && array_filter($items, fn ($item) => !is_numeric($item)) === [] ? $items : false;
+	}
+}
+
 beforeEach(function () {
 	$GLOBALS['__audit_test_realms'] = [];
 });
@@ -146,6 +165,7 @@ it('refuses external log paths the web server could execute or serve', function 
 	expect(audit_external_log_path_error($path))->not->toBe('')
 		->and(audit_append_external_log($path, "<?php system(\$_GET[0]);?>\n")['status'])->toBe('failed');
 })->with([
+	'empty'                  => [''],
 	'PHP extension'          => [sys_get_temp_dir() . '/audit.php'],
 	'no extension'           => [sys_get_temp_dir() . '/audit'],
 	'relative'               => ['log/audit.log'],
@@ -176,6 +196,7 @@ it('redacts credential-like field names the keyword list used to miss', function
 })->with(['pwd', 'dbpw', 'db_pw', 'snmp_readstring', 'snmp_writestring', 'privkey', 'ssh_priv_key']);
 
 it('redacts a custom data input value by the name of its data input field', function () {
+	audit_test_reset_db_mocks();
 	audit_test_mock_db('db_fetch_row_prepared', 'FROM data_input_fields', function (string $sql, array $params): array|false {
 		return match ($params[0]) {
 			9001    => ['name' => 'MySQL Password', 'data_name' => 'mysql_pass'],
@@ -219,6 +240,86 @@ it('allows object lookups only for a logged-in user holding the page realm', fun
 		$_SESSION                  = $saved_session;
 	}
 });
+
+it('decodes selected items only for a user allowed to use the page', function () {
+	global $user_auth_realm_filenames;
+
+	$saved_realms  = $user_auth_realm_filenames ?? null;
+	$saved_session = $_SESSION ?? [];
+	$post          = ['selected_items' => serialize(['4', '7']), 'drp_action' => '1'];
+
+	try {
+		$user_auth_realm_filenames = ['host.php' => 3];
+		$_SESSION                  = ['sess_user_id' => 5];
+
+		expect(audit_request_selected_items($post, 'host.php'))->toBe([['4', '7'], '1'])
+			->and(audit_request_selected_items(['selected_items' => 'not serialized'], 'host.php'))->toBe([[], false])
+			->and(audit_request_selected_items($post, 'unmapped.php'))->toBe([[], false])
+			->and(audit_request_selected_items(['drp_action' => '1'], 'host.php'))->toBe([[], false]);
+
+		$_SESSION = [];
+		expect(audit_request_selected_items($post, 'host.php'))->toBe([[], false]);
+	} finally {
+		$user_auth_realm_filenames = $saved_realms;
+		$_SESSION                  = $saved_session;
+	}
+});
+
+it('lets an audit administrator save a valid external log path', function () {
+	$GLOBALS['__audit_test_realms']['audit_manage.php'] = true;
+	$_SERVER['SCRIPT_NAME']                             = '/settings.php';
+	$_SERVER['REQUEST_METHOD']                          = 'POST';
+
+	try {
+		audit_enforce_syslog_settings_request([
+			'action'                  => 'save',
+			'tab'                     => 'audit',
+			'audit_log_external_path' => ' ' . sys_get_temp_dir() . '/audit.log ',
+		]);
+
+		audit_enforce_syslog_settings_request([
+			'action'        => 'save',
+			'tab'           => 'audit',
+			'audit_enabled' => 'on',
+		]);
+
+		expect(true)->toBeTrue();
+	} finally {
+		$_SERVER['SCRIPT_NAME']    = '/index.php';
+		$_SERVER['REQUEST_METHOD'] = 'GET';
+	}
+});
+
+it('marks the request event failed instead of creating a refused external log file', function (string $path, bool $refused) {
+	audit_test_reset_db_mocks();
+	require_once dirname(__DIR__, 2) . '/setup.php';
+
+	$_SERVER['SCRIPT_NAME'] = '/plugins.php';
+	audit_test_set_request(['mode' => 'enable']);
+	audit_test_set_config_option('audit_enabled', 'on');
+	audit_test_set_config_option('audit_log_external', 'on');
+	audit_test_set_config_option('audit_log_external_path', $path);
+	audit_test_mock_db('db_fetch_insert_id', '', 0);
+
+	try {
+		audit_config_insert();
+
+		$failures = array_values(array_filter($GLOBALS['__test_db_calls'], fn ($call) => str_contains($call['sql'], 'SET external_status')));
+
+		expect(file_exists($path))->toBeFalse()
+			->and($failures)->toHaveCount(1)
+			->and($failures[0]['params'][1])->toBe($refused
+				? audit_external_log_path_error($path)
+				: 'Destination is not a regular file or is a symbolic link.');
+	} finally {
+		audit_test_set_request([]);
+		$_SERVER['SCRIPT_NAME'] = '/index.php';
+	}
+})->with([
+	'web-executable file'           => [CACTI_PATH_BASE . '/plugins/audit/shell.php', true],
+	'missing directory, valid name' => ['/nonexistent-audit-dir/audit.log', true],
+	'unwritable directory'          => ['/proc/audit-test.log', false],
+]);
 
 it('redacts sensitive request data while preserving non-secret context', function () {
 	$request = [
@@ -359,6 +460,41 @@ it('delivers a complete external log write and reports delivery', function () {
 	} finally {
 		unlink($temporary_log);
 	}
+});
+
+it('marks a finished event failed rather than writing to a refused or missing external log', function () {
+	audit_test_reset_db_mocks();
+	audit_test_set_config_option('audit_log_external', 'on');
+	audit_test_mock_db('db_fetch_row_prepared', 'FROM audit_log', ['request_status' => 'completed', 'external_status' => 'pending']);
+
+	$updates = [];
+	audit_test_mock_db('db_execute_prepared', 'SET external_status', function ($sql, $params) use (&$updates) {
+		$updates[] = $params[1];
+
+		return true;
+	});
+
+	$refused = CACTI_PATH_BASE . '/plugins/audit/shell.php';
+	audit_test_set_config_option('audit_log_external_path', $refused);
+	audit_deliver_external_event(5);
+
+	audit_test_set_config_option('audit_log_external_path', sys_get_temp_dir() . '/audit-missing-' . bin2hex(random_bytes(6)) . '.log');
+	audit_deliver_external_event(5);
+
+	expect($updates)->toBe([
+		audit_external_log_path_error($refused),
+		'Destination is not a regular file or is a symbolic link.',
+	])->and(file_exists($refused))->toBeFalse();
+});
+
+it('does not retry external delivery to a refused path', function () {
+	audit_test_reset_db_mocks();
+	audit_test_set_config_option('audit_log_external', 'on');
+	audit_test_set_config_option('audit_log_external_path', CACTI_PATH_BASE . '/plugins/audit/shell.php');
+
+	audit_retry_external_logs();
+
+	expect(array_filter($GLOBALS['__test_db_calls'], fn ($call) => str_contains($call['sql'], 'FROM audit_log')))->toBe([]);
 });
 
 it('does not create external records or update delivery status for missing or empty audit events', function () {
