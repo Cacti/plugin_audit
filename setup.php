@@ -114,8 +114,13 @@ function plugin_audit_install(): bool {
 	if (!audit_php_supported()) {
 		audit_php_unsupported_notice();
 
+		// Cacti keeps the plugin record after a refused install; once PHP is
+		// upgraded, plugin_audit_check_config() finishes the install from this.
+		set_config_option('audit_install_incomplete', 'on');
+
 		return false;
 	}
+
 	api_plugin_register_hook('audit', 'config_arrays',        'audit_config_arrays',        'setup.php');
 	api_plugin_register_hook('audit', 'config_settings',      'audit_config_settings',      'setup.php');
 	api_plugin_register_hook('audit', 'config_insert',        'audit_config_insert',        'setup.php');
@@ -286,6 +291,7 @@ function audit_owned_setting_names(): array {
 		'audit_user_log_batch_size',
 		'audit_user_log_watermark_epoch',
 		'audit_user_log_indexes_owned',
+		'audit_install_incomplete',
 		'audit_user_log_activation_epoch',
 		'audit_auth_ingestion_last_alert',
 		'audit_syslog_enabled',
@@ -370,7 +376,10 @@ function audit_is_console_page(string $url): bool {
 /**
  * Verifies the plugin can run: Cacti keeps the plugin in "needs
  * configuration", and will not enable it, while this is false. Cacti does
- * not say why, so the requirement is reported here.
+ * not say why, so the requirement is reported here. An install refused on
+ * an older PHP is completed here first, since Cacti calls this before it
+ * enables the plugin's hooks and the stored version keeps the upgrade path
+ * from provisioning anything.
  *
  * @return bool False when this PHP is older than Audit requires.
  */
@@ -379,6 +388,11 @@ function plugin_audit_check_config(): bool {
 		audit_php_unsupported_notice();
 
 		return false;
+	}
+
+	if (read_config_option('audit_install_incomplete', true) === 'on') {
+		plugin_audit_install();
+		set_config_option('audit_install_incomplete', '');
 	}
 
 	return true;

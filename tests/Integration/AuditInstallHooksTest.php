@@ -88,8 +88,18 @@ it('refuses to install or enable on PHP older than 8.2, and explains why', funct
 		unset($GLOBALS['audit_test_php_version_id'], $GLOBALS['audit_php_notice_sent']);
 	}
 
-	expect(plugin_audit_install())->toBeTrue()
-		->and(plugin_audit_check_config())->toBeTrue();
+	// Cacti keeps the plugin record, so after a PHP upgrade the enable must finish the install first.
+	expect($GLOBALS['__test_config_options']['audit_install_incomplete'])->toBe('on')
+		->and(plugin_audit_check_config())->toBeTrue()
+		->and(array_column($GLOBALS['__test_registered_hooks'], 'hook'))->toContain('config_arrays', 'custom_denied', 'replicate_out')
+		->and(array_column($GLOBALS['__test_registered_realms'], 'file'))->toContain('audit.php')
+		->and(implode("\n", array_column($GLOBALS['__test_db_calls'], 'sql')))->toContain('audit_log')
+		->and($GLOBALS['__test_config_options']['audit_install_incomplete'])->toBe('');
+
+	$hooks = count($GLOBALS['__test_registered_hooks']);
+
+	expect(plugin_audit_check_config())->toBeTrue()
+		->and($GLOBALS['__test_registered_hooks'])->toHaveCount($hooks);
 });
 
 // Cacti removes the plugin whatever uninstall returns, so its tables and settings must still go.
