@@ -229,8 +229,11 @@ function audit_process_page_data(string $page, mixed $drop_action, array $select
 /**
  * Determines whether a field name looks like it holds a credential/secret
  * (password, token, API key, community string, etc.), based on a
- * case-insensitive keyword match. Called from audit_redact_sensitive_data()
- * to decide which fields to redact before logging request data.
+ * case-insensitive keyword match. A Cacti custom data input value, posted
+ * as value_<field id>, is judged by its data input field's name instead,
+ * since the posted name says nothing about it. Called from
+ * audit_redact_sensitive_data() to decide which fields to redact before
+ * logging request data.
  *
  * @param mixed $key The field name to check.
  *
@@ -238,7 +241,50 @@ function audit_process_page_data(string $page, mixed $drop_action, array $select
  *                   false on a regex engine error.
  */
 function audit_is_sensitive_key(mixed $key): int|false {
-	return preg_match('/(?:pass(?:word)?|phrase|token|secret|api[_-]?key|private[_-]?key|community|credential|authorization|authentication)/i', (string) $key);
+	$key = (string) $key;
+
+	if (preg_match('/^value_([0-9]+)$/', $key, $matches)) {
+		return audit_is_sensitive_input_field((int) $matches[1]) ? 1 : 0;
+	}
+
+	return audit_is_sensitive_name($key);
+}
+
+/**
+ * Whether a name contains one of the words that mark a credential.
+ *
+ * @param string $name The field or data input field name.
+ *
+ * @return int|false 1 when sensitive, 0 when not, false on a regex error.
+ */
+function audit_is_sensitive_name(string $name): int|false {
+	return preg_match('/(?:pass(?:word)?|phrase|pwd|pw$|token|secret|api[_-]?key|priv(?:ate)?[_-]?key|community|(?:read|write)string|credential|authorization|authentication)/i', $name);
+}
+
+/**
+ * Whether a Cacti data input field holds a credential, judged by its name
+ * and data name. A field that cannot be read is treated as sensitive, since
+ * its value cannot be shown to be harmless. Answers are cached per request.
+ *
+ * @param int $id The data_input_fields id.
+ *
+ * @return bool
+ */
+function audit_is_sensitive_input_field(int $id): bool {
+	static $cache = [];
+
+	if (!isset($cache[$id])) {
+		$field = db_fetch_row_prepared('SELECT name, data_name
+			FROM data_input_fields
+			WHERE id = ?',
+			[$id]);
+
+		$cache[$id] = !is_array($field) || $field === []
+			|| audit_is_sensitive_name((string) ($field['data_name'] ?? '')) !== 0
+			|| audit_is_sensitive_name((string) ($field['name'] ?? '')) !== 0;
+	}
+
+	return $cache[$id];
 }
 
 /**
@@ -684,10 +730,54 @@ function audit_retention_cutoff(mixed $retention, ?DateTimeImmutable $now = null
 }
 
 /**
+ * Why an external audit log path may not be written, or '' when it may.
+ *
+ * Audit events carry text any client can submit, so the file must never be
+ * one the web server executes or serves. As Cacti requires of its own log
+ * paths, the path must be absolute, end in .log and hold no markup or control
+ * characters; and when it lies under the Cacti directory it must be in log/,
+ * which Cacti protects from web access. Its directory must exist.
+ *
+ * @param string $path The configured external log path.
+ *
+ * @return string The reason the path is refused, or '' when it is usable.
+ */
+function audit_external_log_path_error(string $path): string {
+	global $config;
+
+	if ($path === '') {
+		return 'Destination is not configured.';
+	}
+
+	if (!str_ends_with(strtolower($path), '.log') ||
+		preg_match('/[\x00-\x1f\x7f<>"\'`]/', $path) ||
+		!preg_match('#^(?:/|[A-Za-z]:[\\\\/])#', $path)) {
+		return 'Destination must be an absolute path to a .log file without markup or control characters.';
+	}
+
+	$directory = realpath(dirname($path));
+
+	if ($directory === false) {
+		return 'Destination directory does not exist.';
+	}
+
+	$base = realpath(defined('CACTI_PATH_BASE') ? CACTI_PATH_BASE : (string) ($config['base_path'] ?? ''));
+
+	if ($base !== false && ($directory === $base || str_starts_with($directory . DIRECTORY_SEPARATOR, $base . DIRECTORY_SEPARATOR))) {
+		if ($directory !== realpath($base . DIRECTORY_SEPARATOR . 'log')) {
+			return 'Destination inside the Cacti directory must be in its log directory.';
+		}
+	}
+
+	return '';
+}
+
+/**
  * Appends a message to an existing external log file under an exclusive
  * lock, refusing to write to a missing file, non-regular file, or
  * symlink (to avoid a misconfigured/tampered destination silently
- * dropping or redirecting audit data). Called from
+ * dropping or redirecting audit data), or to a path that
+ * audit_external_log_path_error() refuses. Called from
  * audit_deliver_external_event() and audit_retry_external_logs() when
  * delivering an event to the configured external log path.
  *
@@ -702,7 +792,13 @@ function audit_retention_cutoff(mixed $retention, ?DateTimeImmutable $now = null
  *                              message on failure.
  */
 function audit_append_external_log(string $path, string $message): array {
-	if ($path == '' || !is_file($path) || is_link($path)) {
+	$error = audit_external_log_path_error($path);
+
+	if ($error !== '') {
+		return ['status' => 'failed', 'error' => $error];
+	}
+
+	if (!is_file($path) || is_link($path)) {
 		return ['status' => 'failed', 'error' => 'Destination is not a regular file or is a symbolic link.'];
 	}
 
@@ -769,9 +865,15 @@ function audit_deliver_external_event(int $id): void {
 		return;
 	}
 
-	$path = read_config_option('audit_log_external_path');
+	$path = (string) read_config_option('audit_log_external_path');
 
-	if ($path == '' || !is_file($path) || is_link($path)) {
+	if (audit_external_log_path_error($path) !== '') {
+		audit_set_external_status($id, 'failed', audit_external_log_path_error($path));
+
+		return;
+	}
+
+	if (!is_file($path) || is_link($path)) {
 		audit_set_external_status($id, 'failed', 'Destination is not a regular file or is a symbolic link.');
 
 		return;
@@ -797,9 +899,9 @@ function audit_retry_external_logs(): void {
 		return;
 	}
 
-	$path = read_config_option('audit_log_external_path');
+	$path = (string) read_config_option('audit_log_external_path');
 
-	if ($path == '' || !is_file($path) || is_link($path)) {
+	if (audit_external_log_path_error($path) !== '' || !is_file($path) || is_link($path)) {
 		return;
 	}
 
@@ -2366,6 +2468,21 @@ function audit_enforce_syslog_settings_request(): void {
 		exit;
 	}
 
+	$external_path = isset($post['audit_log_external_path']) && is_scalar($post['audit_log_external_path'])
+		? trim((string) $post['audit_log_external_path'])
+		: '';
+	$path_error    = $external_path !== '' ? audit_external_log_path_error($external_path) : '';
+
+	if ($path_error !== '') {
+		raise_message(
+			'audit_external_log_path',
+			__('The External Audit Log File Path was not saved: %s', $path_error, 'audit'),
+			MESSAGE_LEVEL_ERROR
+		);
+		header('Location: settings.php?tab=audit');
+		exit;
+	}
+
 	$names = [
 		'receiver', 'port', 'transport', 'format', 'facility', 'application',
 		'node_id', 'timeout', 'udp_max_size', 'retry_base', 'retry_max',
@@ -2405,6 +2522,28 @@ function audit_enforce_syslog_settings_request(): void {
 		header('Location: settings.php?tab=audit');
 		exit;
 	}
+}
+
+/**
+ * Whether the logged-in user holds the realm Cacti requires for a core page,
+ * as include/auth.php will check after the config_insert hook has run. A
+ * request without a session user, or for a page Cacti maps to no realm, is
+ * not allowed.
+ *
+ * @param string $page The requested page's file name.
+ *
+ * @return bool
+ */
+function audit_request_page_allowed(string $page): bool {
+	global $user_auth_realm_filenames;
+
+	if (empty($_SESSION['sess_user_id']) || !function_exists('is_realm_allowed')) {
+		return false;
+	}
+
+	$realm = (int) ($user_auth_realm_filenames[$page] ?? 0);
+
+	return $realm > 0 && is_realm_allowed($realm);
 }
 
 /**
@@ -2457,9 +2596,14 @@ function audit_config_insert(): void {
 			$action = 'disable';
 		}
 
-		// sanitize and serialize selected items
-		if (isset($post['selected_items']) && is_string($post['selected_items'])) {
-			$selected_items = @unserialize(stripslashes($post['selected_items']), ['allowed_classes' => false]);
+		$page = basename($_SERVER['SCRIPT_NAME']);
+
+		// This hook runs before Cacti checks the login and the page's realm, so
+		// object details are only resolved for a user Cacti will let use the page.
+		if (isset($post['selected_items']) && is_string($post['selected_items']) && audit_request_page_allowed($page)) {
+			$selected_items = function_exists('sanitize_unserialize_selected_items')
+				? sanitize_unserialize_selected_items($post['selected_items'])
+				: @unserialize(stripslashes($post['selected_items']), ['allowed_classes' => false]);
 			$selected_items = is_array($selected_items) ? $selected_items : [];
 			$drop_action    = $post['drp_action'] ?? false;
 		} else {
@@ -2468,7 +2612,6 @@ function audit_config_insert(): void {
 		}
 
 		$target_id   = $post['id'] ?? null;
-		$page        = basename($_SERVER['SCRIPT_NAME']);
 		$verifier    = audit_operation_verifier_for_request($page, $post);
 		$post        = audit_json_encode($post);
 		$user_id     = (isset($_SESSION['sess_user_id']) ? $_SESSION['sess_user_id'] : 0);
@@ -2552,7 +2695,12 @@ function audit_config_insert(): void {
 			$audit_log = $base . '/log/audit.log';
 		}
 
-		if ($external_logging && $audit_log != '' && !file_exists($audit_log)) {
+		$path_error = $external_logging ? audit_external_log_path_error((string) $audit_log) : '';
+
+		if ($path_error !== '') {
+			audit_set_external_status($audit_id, 'failed', $path_error);
+			cacti_log(sprintf('ERROR: Audit Log file \'%s\' is refused: %s', $audit_log, $path_error), false, 'AUDIT');
+		} elseif ($external_logging && !file_exists($audit_log)) {
 			if (is_writable(dirname($audit_log))) {
 				cacti_log(sprintf('NOTE: The Audit Log file \'%s\' does not exist.  Creating it.', $audit_log), false, 'AUDIT');
 
@@ -2566,7 +2714,7 @@ function audit_config_insert(): void {
 			}
 		}
 
-		if ($external_logging && $audit_log != '' && (!is_file($audit_log) || is_link($audit_log))) {
+		if ($external_logging && $path_error === '' && (!is_file($audit_log) || is_link($audit_log))) {
 			$error = 'Destination is not a regular file or is a symbolic link.';
 			audit_set_external_status($audit_id, 'failed', $error);
 			cacti_log(sprintf('ERROR: Audit Log file \'%s\' is not a regular file or is a symbolic link.', $audit_log), false, 'AUDIT');

@@ -814,7 +814,7 @@ function audit_config_settings(): void {
 		],
 		'audit_log_external_path' => [
 			'friendly_name' => __('External Audit Log File Path', 'audit'),
-			'description'   => __('Enter the path to the external audit log file.', 'audit'),
+			'description'   => __('Enter the absolute path to the external audit log file. It must end in .log, and when it is inside the Cacti directory it must be in the Cacti log directory.', 'audit'),
 			'method'        => 'filepath',
 			'default'       => '/var/www/html/cacti/log/audit.log',
 			'max_length'    => '255'

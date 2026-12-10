@@ -133,6 +133,93 @@ it('does not add false entries to object data for failed automation-device queri
 	expect(json_decode(audit_process_page_data('automation_devices.php', '1', ['42']), true))->toBe([]);
 });
 
+/** An empty external log file with a .log name in the system temp directory. */
+function audit_test_external_log(): string {
+	$path = sys_get_temp_dir() . '/audit-test-' . bin2hex(random_bytes(6)) . '.log';
+	touch($path);
+
+	return $path;
+}
+
+// The external log receives text any client submits, so it must never be a file the web server runs or serves.
+it('refuses external log paths the web server could execute or serve', function (string $path) {
+	expect(audit_external_log_path_error($path))->not->toBe('')
+		->and(audit_append_external_log($path, "<?php system(\$_GET[0]);?>\n")['status'])->toBe('failed');
+})->with([
+	'PHP extension'          => [sys_get_temp_dir() . '/audit.php'],
+	'no extension'           => [sys_get_temp_dir() . '/audit'],
+	'relative'               => ['log/audit.log'],
+	'markup in the name'     => [sys_get_temp_dir() . '/<x>.log'],
+	'control character'      => [sys_get_temp_dir() . "/a\n.log"],
+	'missing directory'      => ['/nonexistent-audit-dir/audit.log'],
+	'Cacti directory'        => [CACTI_PATH_BASE . '/audit.log'],
+	'plugin directory'       => [CACTI_PATH_BASE . '/plugins/audit/audit.log'],
+	'traversal out of log/'  => [CACTI_PATH_BASE . '/log/../plugins/audit.log'],
+]);
+
+it('accepts a .log file in the Cacti log directory or outside the Cacti directory', function () {
+	$log_dir = CACTI_PATH_BASE . '/log';
+	$created = !is_dir($log_dir) && mkdir($log_dir);
+
+	try {
+		expect(audit_external_log_path_error($log_dir . '/audit.log'))->toBe('')
+			->and(audit_external_log_path_error(sys_get_temp_dir() . '/audit.LOG'))->toBe('');
+	} finally {
+		if ($created) {
+			rmdir($log_dir);
+		}
+	}
+});
+
+it('redacts credential-like field names the keyword list used to miss', function (string $name) {
+	expect(audit_redact_sensitive_data([$name => 'hunter2']))->toBe([$name => '[REDACTED]']);
+})->with(['pwd', 'dbpw', 'db_pw', 'snmp_readstring', 'snmp_writestring', 'privkey', 'ssh_priv_key']);
+
+it('redacts a custom data input value by the name of its data input field', function () {
+	audit_test_mock_db('db_fetch_row_prepared', 'FROM data_input_fields', function (string $sql, array $params): array|false {
+		return match ($params[0]) {
+			9001    => ['name' => 'MySQL Password', 'data_name' => 'mysql_pass'],
+			9002    => ['name' => 'Hostname', 'data_name' => 'hostname'],
+			9003    => ['name' => 'Secret Thing', 'data_name' => 'thing'],
+			default => false,
+		};
+	});
+
+	expect(audit_redact_sensitive_data([
+		'value_9001' => 'hunter2',
+		'value_9002' => 'db.example.com',
+		'value_9003' => 's3cr3t',
+		'value_9004' => 'unknown field',
+	]))->toBe([
+		'value_9001' => '[REDACTED]',
+		'value_9002' => 'db.example.com',
+		'value_9003' => '[REDACTED]',
+		'value_9004' => '[REDACTED]',
+	]);
+});
+
+// config_insert runs before Cacti's login and realm checks, so object details must not be resolved for users Cacti will deny.
+it('allows object lookups only for a logged-in user holding the page realm', function () {
+	global $user_auth_realm_filenames;
+
+	$saved_realms  = $user_auth_realm_filenames ?? null;
+	$saved_session = $_SESSION ?? [];
+
+	try {
+		$user_auth_realm_filenames = ['host.php' => 3];
+
+		$_SESSION = [];
+		expect(audit_request_page_allowed('host.php'))->toBeFalse();
+
+		$_SESSION = ['sess_user_id' => 5];
+		expect(audit_request_page_allowed('host.php'))->toBeTrue()
+			->and(audit_request_page_allowed('unmapped.php'))->toBeFalse();
+	} finally {
+		$user_auth_realm_filenames = $saved_realms;
+		$_SESSION                  = $saved_session;
+	}
+});
+
 it('redacts sensitive request data while preserving non-secret context', function () {
 	$request = [
 		'username' => 'operator',
@@ -262,7 +349,7 @@ it('formats external log records as newline-terminated JSON or text', function (
 });
 
 it('delivers a complete external log write and reports delivery', function () {
-	$temporary_log = tempnam(sys_get_temp_dir(), 'audit-test-');
+	$temporary_log = audit_test_external_log();
 
 	try {
 		$delivery = audit_append_external_log($temporary_log, "test-record\n");
@@ -275,7 +362,7 @@ it('delivers a complete external log write and reports delivery', function () {
 });
 
 it('does not create external records or update delivery status for missing or empty audit events', function () {
-	$temporary_log = tempnam(sys_get_temp_dir(), 'audit-test-');
+	$temporary_log = audit_test_external_log();
 
 	try {
 		audit_test_set_config_option('audit_log_external', 'on');
