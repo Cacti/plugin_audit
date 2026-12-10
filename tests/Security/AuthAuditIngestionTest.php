@@ -143,6 +143,10 @@ function &audit_auth_test_environment(): array {
 			}
 		}
 
+		if (audit_test_is_settings_write($sql)) {
+			return audit_test_settings_update($sql, $params);
+		}
+
 		if (str_contains($sql, 'INSERT INTO audit_log')) {
 			$details  = json_decode((string) ($params[24] ?? ''), true);
 			$username = is_array($details) ? (string) ($details['username'] ?? '') : '';
@@ -1118,7 +1122,7 @@ describe('auth log activation lock', function () use ($activation_outcomes) {
 		expect(audit_auth_test_activate($outcome))->toBe($error)
 			->and($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toBe($state)
 			->and(audit_auth_test_named_locks())->toBe([])
-			->and($GLOBALS['__test_processes']['registered'])->toBe([['audit', 'auth_log_activation', 0, getmypid(), 300]])
+			->and($GLOBALS['__test_processes']['registered'])->toBe([['audit', 'auth_log_activation', 0, getmypid(), 30]])
 			->and(audit_test_task_releases())->toBe([[41, 'audit', 'auth_log_activation', 0]]);
 	})->with($activation_outcomes);
 
@@ -1154,5 +1158,116 @@ describe('auth log activation lock', function () use ($activation_outcomes) {
 		expect(audit_auth_test_activate())->toBeNull()
 			->and($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toBe('off')
 			->and(audit_auth_test_named_locks())->toBe(["SELECT GET_LOCK('audit_auth_log_activation', 5)"]);
+	});
+
+	// A failed epoch write must leave the claim unfinished, not publish an activation over an old floor.
+	it('does not publish activation when an epoch write fails, and retries next cycle', function () {
+		$state = &audit_auth_test_environment();
+		audit_test_task_registry();
+		audit_test_set_config_option('audit_auth_log_last_state', 'off');
+		audit_test_set_config_option('audit_user_log_activation_epoch', '5');
+
+		$failing = true;
+		audit_test_mock_db('db_execute_prepared', 'GREATEST(', function (string $sql, array $params) use (&$failing): bool {
+			if ($failing && $params[0] === 'audit_user_log_activation_epoch') {
+				return false;
+			}
+
+			return audit_test_settings_update($sql, $params);
+		});
+
+		audit_poll_user_log();
+
+		expect($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toStartWith('activating:')
+			->and($GLOBALS['__test_config_options']['audit_user_log_activation_epoch'])->toBe('5')
+			->and($state['recorded_events'])->toHaveCount(1);
+
+		$failing = false;
+		audit_poll_user_log();
+
+		expect($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toBe('on')
+			->and($GLOBALS['__test_config_options']['audit_user_log_activation_epoch'])->not->toBe('5');
+	});
+
+	// A holder paused after its claim must not undo a successor's activation when it resumes.
+	it('keeps a successor activation when a paused holder resumes after its claim', function () {
+		$state = &audit_auth_test_environment();
+		audit_test_task_registry();
+		audit_test_set_config_option('audit_auth_log_last_state', 'off');
+
+		$successor = time() + 100;
+		$paused    = false;
+
+		audit_test_mock_db('db_execute_prepared', 'AND value = ?', function (string $sql, array $params) use (&$paused, $successor): bool {
+			audit_test_settings_update($sql, $params);
+
+			if (!$paused) {
+				// While this holder is paused its lease expires; a successor claims and publishes newer epochs.
+				$paused = true;
+				audit_test_set_config_option('audit_auth_log_last_state', 'on');
+				audit_test_set_config_option('audit_user_log_watermark_epoch', (string) ($successor + 50));
+				audit_test_set_config_option('audit_user_log_activation_epoch', (string) $successor);
+			}
+
+			return true;
+		});
+
+		audit_poll_user_log();
+
+		expect($paused)->toBeTrue()
+			->and($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toBe('on')
+			->and($GLOBALS['__test_config_options']['audit_user_log_watermark_epoch'])->toBe((string) ($successor + 50))
+			->and($GLOBALS['__test_config_options']['audit_user_log_activation_epoch'])->toBe((string) $successor)
+			->and($state['recorded_events'])->toBe([]);
+	});
+
+	it('never claims an epoch older than the abandoned claim it replaces', function () {
+		audit_auth_test_environment();
+		audit_test_task_registry();
+
+		$abandoned = time() + 1000;
+		audit_test_set_config_option('audit_auth_log_last_state', 'activating:' . $abandoned);
+
+		audit_poll_user_log();
+
+		expect($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toBe('on')
+			->and($GLOBALS['__test_config_options']['audit_user_log_activation_epoch'])->toBe((string) $abandoned);
+	});
+
+	// A holder that stopped between claiming and publishing must not leave an old watermark in force.
+	it('redoes an unfinished activation claim instead of ingesting from an old watermark', function () {
+		$state = &audit_auth_test_environment();
+		audit_test_task_registry();
+		audit_test_set_config_option('audit_auth_log_last_state', 'activating:123');
+		audit_test_set_config_option('audit_user_log_watermark_epoch', '5');
+		audit_test_set_config_option('audit_user_log_activation_epoch', '5');
+
+		audit_poll_user_log();
+
+		$epoch = $GLOBALS['__test_config_options']['audit_user_log_activation_epoch'];
+
+		expect($GLOBALS['__test_config_options']['audit_auth_log_last_state'])->toBe('on')
+			->and($epoch)->not->toBe('5')
+			->and($GLOBALS['__test_config_options']['audit_user_log_watermark_epoch'])->toBe($epoch)
+			->and($state['recorded_events'])->toBe([]);
+	});
+
+	// The lock can expire while its holder stalls; a successor that published meanwhile must keep its watermark.
+	it('publishes nothing when a successor activated while this holder stalled', function () {
+		audit_auth_test_environment();
+		audit_test_task_registry();
+		audit_test_mock_db('db_execute_prepared', 'UPDATE settings', function (): bool {
+			audit_test_set_config_option('audit_auth_log_last_state', 'on');
+			audit_test_set_config_option('audit_user_log_watermark_epoch', '777');
+			audit_test_set_config_option('audit_user_log_activation_epoch', '777');
+			audit_test_set_affected_rows(0);
+
+			return true;
+		});
+
+		expect(audit_auth_test_activate())->toBeNull()
+			->and($GLOBALS['__test_config_options']['audit_user_log_watermark_epoch'])->toBe('777')
+			->and($GLOBALS['__test_config_options']['audit_user_log_activation_epoch'])->toBe('777')
+			->and(audit_test_task_releases())->toBe([[41, 'audit', 'auth_log_activation', 0]]);
 	});
 });

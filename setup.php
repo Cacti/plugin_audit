@@ -22,7 +22,62 @@
  +-------------------------------------------------------------------------+
 */
 
-require_once(__DIR__ . '/includes/database.php');
+/* Audit needs PHP 8.2: setup.php itself stays parseable on older PHP so that
+ * Cacti can report the requirement, while its includes are only loaded where
+ * their syntax parses (Cacti/plugin_audit#66). Hooks that earlier releases
+ * registered against includes/functions.php are moved to setup.php, so Cacti
+ * never includes that file directly; on an older PHP their functions are then
+ * simply missing, which Cacti skips. */
+if (audit_php_supported()) {
+	require_once(__DIR__ . '/includes/database.php');
+} else {
+	audit_rehome_function_hooks();
+}
+
+/**
+ * Whether this PHP meets Audit's PHP 8.2 floor. Unit tests put a stand-in
+ * version in $GLOBALS['audit_test_php_version_id'].
+ *
+ * @return bool
+ */
+function audit_php_supported(): bool {
+	return ($GLOBALS['audit_test_php_version_id'] ?? PHP_VERSION_ID) >= 80200;
+}
+
+/**
+ * Log and display, once per request, that this PHP is too old for Audit.
+ *
+ * @return void
+ */
+function audit_php_unsupported_notice(): void {
+	if (!empty($GLOBALS['audit_php_notice_sent'])) {
+		return;
+	}
+
+	$GLOBALS['audit_php_notice_sent'] = true;
+
+	cacti_log(sprintf('ERROR: Audit requires PHP 8.2 or later; this server runs PHP %s', PHP_VERSION), false, 'AUDIT');
+
+	if (function_exists('raise_message')) {
+		raise_message('audit_php_version', __('Audit requires PHP %s or later; this server runs PHP %s.', '8.2', PHP_VERSION, 'audit'), MESSAGE_LEVEL_ERROR);
+	}
+}
+
+/**
+ * Point Audit's hooks registered against includes/functions.php at setup.php
+ * instead, which loads that file only on a supported PHP.
+ *
+ * @return void
+ */
+function audit_rehome_function_hooks(): void {
+	if (function_exists('db_execute_prepared')) {
+		db_execute_prepared('UPDATE plugin_hooks
+			SET file = ?
+			WHERE name = ?
+			AND file = ?',
+			['setup.php', 'audit', 'includes/functions.php']);
+	}
+}
 
 /**
  * Return the CSP nonce attribute for inline <script> tags, safely across
@@ -40,7 +95,9 @@ function plugin_audit_csp_nonce(): string {
 	return '';
 }
 
-include_once(__DIR__ . '/includes/functions.php');
+if (audit_php_supported()) {
+	include_once(__DIR__ . '/includes/functions.php');
+}
 
 /**
  * Installs the Audit plugin: registers its Cacti hooks (config_arrays,
@@ -51,9 +108,19 @@ include_once(__DIR__ . '/includes/functions.php');
  * and default settings. Invoked by Cacti's plugin architecture when an
  * administrator installs this plugin from Console > Plugin Management.
  *
- * @return void
+ * @return bool False when this PHP is older than Audit requires.
  */
-function plugin_audit_install(): void {
+function plugin_audit_install(): bool {
+	if (!audit_php_supported()) {
+		audit_php_unsupported_notice();
+
+		// Cacti keeps the plugin record after a refused install; once PHP is
+		// upgraded, plugin_audit_check_config() finishes the install from this.
+		set_config_option('audit_install_incomplete', 'on');
+
+		return false;
+	}
+
 	api_plugin_register_hook('audit', 'config_arrays',        'audit_config_arrays',        'setup.php');
 	api_plugin_register_hook('audit', 'config_settings',      'audit_config_settings',      'setup.php');
 	api_plugin_register_hook('audit', 'config_insert',        'audit_config_insert',        'setup.php');
@@ -62,8 +129,8 @@ function plugin_audit_install(): void {
 	api_plugin_register_hook('audit', 'utilities_array',      'audit_utilities_array',      'setup.php');
 	api_plugin_register_hook('audit', 'is_console_page',      'audit_is_console_page',      'setup.php');
 	api_plugin_register_hook('audit', 'logout_pre_session_destroy', 'audit_logout_pre_session_destroy', 'setup.php');
-	api_plugin_register_hook('audit', 'logout_post_session_destroy', 'audit_logout_post_session_destroy', 'includes/functions.php');
-	api_plugin_register_hook('audit', 'custom_denied',        'audit_custom_denied',        'includes/functions.php');
+	api_plugin_register_hook('audit', 'logout_post_session_destroy', 'audit_logout_post_session_destroy', 'setup.php');
+	api_plugin_register_hook('audit', 'custom_denied',        'audit_custom_denied',        'setup.php');
 
 	// hook for table replication
 	api_plugin_register_hook('audit', 'replicate_out',        'audit_replicate_out',        'setup.php');
@@ -72,6 +139,8 @@ function plugin_audit_install(): void {
 
 	audit_setup_table();
 	audit_persist_auth_defaults();
+
+	return true;
 }
 
 /**
@@ -222,6 +291,7 @@ function audit_owned_setting_names(): array {
 		'audit_user_log_batch_size',
 		'audit_user_log_watermark_epoch',
 		'audit_user_log_indexes_owned',
+		'audit_install_incomplete',
 		'audit_user_log_activation_epoch',
 		'audit_auth_ingestion_last_alert',
 		'audit_syslog_enabled',
@@ -260,8 +330,18 @@ function audit_owned_setting_names(): array {
  *              (or were never owned by this plugin).
  */
 function plugin_audit_uninstall(): bool {
+	// Cacti removes the plugin whatever this returns, so on an older PHP, where
+	// the user_log index helpers can not load, the rest is still cleaned up and
+	// the index ownership setting is kept for a later reinstall to find.
+	if (audit_php_supported()) {
+		$indexes_removed = audit_remove_user_log_indexes();
+	} else {
+		$indexes_removed = false;
+
+		cacti_log('NOTE: Audit was uninstalled on a PHP older than 8.2; any user_log indexes it created were left in place', false, 'AUDIT');
+	}
+
 	// Static DDL contains no values to bind; data deletion below remains prepared.
-	$indexes_removed = audit_remove_user_log_indexes();
 	db_execute('DROP TABLE IF EXISTS audit_user_log_state');
 	db_execute('DROP TABLE IF EXISTS audit_syslog_delivery');
 	db_execute('DROP TABLE IF EXISTS audit_log');
@@ -290,16 +370,31 @@ function plugin_audit_uninstall(): bool {
  * @return bool True when $url refers to audit.php.
  */
 function audit_is_console_page(string $url): bool {
-	return str_contains($url, 'audit.php');
+	return audit_php_supported() && str_contains($url, 'audit.php');
 }
 
 /**
- * Verifies the plugin's configuration; currently a no-op placeholder.
- * Invoked by Cacti's plugin architecture on relevant page loads.
+ * Verifies the plugin can run: Cacti keeps the plugin in "needs
+ * configuration", and will not enable it, while this is false. Cacti does
+ * not say why, so the requirement is reported here. An install refused on
+ * an older PHP is completed here first, since Cacti calls this before it
+ * enables the plugin's hooks and the stored version keeps the upgrade path
+ * from provisioning anything.
  *
- * @return bool Always returns true.
+ * @return bool False when this PHP is older than Audit requires.
  */
 function plugin_audit_check_config(): bool {
+	if (!audit_php_supported()) {
+		audit_php_unsupported_notice();
+
+		return false;
+	}
+
+	if (read_config_option('audit_install_incomplete', true) === 'on') {
+		plugin_audit_install();
+		set_config_option('audit_install_incomplete', '');
+	}
+
 	return true;
 }
 
@@ -405,8 +500,9 @@ function audit_check_upgrade(): void {
 		api_plugin_register_hook('audit', 'replicate_out', 'audit_replicate_out', 'setup.php', true);
 		api_plugin_register_hook('audit', 'is_console_page', 'audit_is_console_page', 'setup.php', true);
 		api_plugin_register_hook('audit', 'logout_pre_session_destroy', 'audit_logout_pre_session_destroy', 'setup.php', true);
-		api_plugin_register_hook('audit', 'logout_post_session_destroy', 'audit_logout_post_session_destroy', 'includes/functions.php', true);
-		api_plugin_register_hook('audit', 'custom_denied', 'audit_custom_denied', 'includes/functions.php', true);
+		api_plugin_register_hook('audit', 'logout_post_session_destroy', 'audit_logout_post_session_destroy', 'setup.php', true);
+		api_plugin_register_hook('audit', 'custom_denied', 'audit_custom_denied', 'setup.php', true);
+		audit_rehome_function_hooks();
 	}
 }
 
@@ -427,6 +523,10 @@ function audit_check_upgrade(): void {
  * @return array<string,mixed> The unmodified $data array.
  */
 function audit_replicate_out(array $data): array {
+	if (!audit_php_supported()) {
+		return $data;
+	}
+
 	$rcnn_id          = $data['rcnn_id'];
 	$class            = $data['class'];
 
@@ -501,6 +601,10 @@ function audit_replicate_out(array $data): array {
  * @return void
  */
 function audit_poller_bottom(): void {
+	if (!audit_php_supported()) {
+		return;
+	}
+
 	$last_check = read_config_option('audit_last_check');
 	$now        = gmdate('Y-m-d');
 	$is_daily   = $last_check != $now;
@@ -633,6 +737,10 @@ function audit_log_valid_event(): bool {
 function audit_utilities_array(): void {
 	global $utilities;
 
+	if (!audit_php_supported()) {
+		return;
+	}
+
 	// Cacti 1.3+ adds the Audit Log link through config_arrays instead of this
 	// legacy Utilities hook. Detect 1.3 via a class it introduced rather than a
 	// CACTI_VERSION string (a develop build can report < 1.3.0) so the entry is
@@ -677,6 +785,10 @@ function audit_utilities_array(): void {
  */
 function audit_config_arrays(): void {
 	global $menu, $messages, $audit_retentions, $utilities;
+
+	if (!audit_php_supported()) {
+		return;
+	}
 
 	if (isset($_SESSION['audit_message']) && $_SESSION['audit_message'] != '') {
 		$messages['audit_message'] = ['message' => $_SESSION['audit_message'], 'type' => 'info'];
@@ -732,6 +844,10 @@ function audit_config_arrays(): void {
 function audit_config_settings(): void {
 	global $tabs, $settings, $item_rows, $audit_retentions;
 
+	if (!audit_php_supported()) {
+		return;
+	}
+
 	$temp = [];
 
 	if (php_sapi_name() === 'cli' || audit_user_is_admin()) {
@@ -771,7 +887,7 @@ function audit_config_settings(): void {
 		],
 		'audit_log_external_path' => [
 			'friendly_name' => __('External Audit Log File Path', 'audit'),
-			'description'   => __('Enter the path to the external audit log file.', 'audit'),
+			'description'   => __('Enter the absolute path to the external audit log file. It must end in .log, and when it is inside the Cacti directory it must be in the Cacti log directory.', 'audit'),
 			'method'        => 'filepath',
 			'default'       => '/var/www/html/cacti/log/audit.log',
 			'max_length'    => '255'
@@ -1019,6 +1135,10 @@ function audit_config_settings(): void {
  *                             breadcrumb entry added.
  */
 function audit_draw_navigation_text(array $nav): array {
+	if (!audit_php_supported()) {
+		return $nav;
+	}
+
 	$nav['audit.php:'] = [
 		'title'   => __('Audit Event Log', 'audit'),
 		'mapping' => 'index.php:',

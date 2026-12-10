@@ -9,14 +9,18 @@ separately where an authoritative outcome is available.
 
 This README describes the `develop` source branch.
 
-| Code | Plugin version | Minimum Cacti declared in `INFO` |
-| --- | --- | --- |
-| [Source branch](https://github.com/Cacti/plugin_audit/blob/develop/INFO) | 1.7 | 1.2.29 |
-| [Published v1.2](https://github.com/Cacti/plugin_audit/releases/tag/v1.2) | 1.2 | 1.2.20 |
+| Code | Plugin version | Minimum Cacti declared in `INFO` | Minimum PHP |
+| --- | --- | --- | --- |
+| [Source branch](https://github.com/Cacti/plugin_audit/blob/develop/INFO) | 2.0 | 1.2.29 | 8.2 |
+| [Published v1.2](https://github.com/Cacti/plugin_audit/releases/tag/v1.2) | 1.2 | 1.2.20 | Cacti's |
 
 Use the published release’s assets and tagged documentation when installing that
 package. Branch code can include later changes, even when its version number
 matches the release. Cacti’s own PHP and database requirements also apply.
+
+From version 2.0 Audit requires PHP 8.2 or later, whatever the Cacti release.
+On an older PHP the plugin can not be installed or enabled; Plugin Management
+and the Cacti log say why.
 
 Install this plugin in **`<cacti-root>/plugins/audit`**, using the directory
 name `audit` rather than `plugin_audit`.
@@ -48,7 +52,11 @@ Once this is done, you have to goto Configuration -> Settings -> Audit and defin
 data retention and turn on auditing.
 
 You can also enable file-based logging for ingestion by SIEM or log-analysis
-tools such as Splunk. External records can be written as newline-delimited JSON
+tools such as Splunk. The file path must be absolute and end in `.log`; when it
+is inside the Cacti directory it must be in Cacti's `log/` directory, which is
+not served to browsers. From version 2.0 a path that breaks these rules is
+refused when the settings are saved, and events are not written to it (they
+are marked failed, and are retried once the path is corrected). External records can be written as newline-delimited JSON
 (one JSON object per line) or as single-line text using quoted `key="value"`
 fields. Control characters in text values are escaped so every event remains on
 one line. In JSON output, `post` and `object_data` are native nested structures,
@@ -68,74 +76,34 @@ consumers receive the final request status instead of the earlier transient
 
 Audit keeps the work that must not run twice at once (the one-time activation
 of authentication auditing, which sets the starting point of `user_log`
-ingestion) in Cacti's process registry rather than in `GET_LOCK()`.  A named
-lock lives on one database server, so it is neither shared by the nodes of a
-Galera cluster or a proxy that spreads connections over them, nor kept across a
-failover.  The registry is a table in the Cacti database, so it is shared by
-every node once it is InnoDB with a unique key on the task.  Until then Audit
-keeps its named locks, which are only safe when every Cacti connection goes to
-one database server.
+ingestion) in Cacti's process registry rather than in `GET_LOCK()` when the
+registry can hold it safely.  A named lock lives on one database server, so it
+is neither shared by the nodes of a Galera cluster or a proxy that spreads
+connections over them, nor kept across a failover.  The registry is a table in
+the Cacti database, so it is shared by every node.
 
-With more than one Cacti host sharing the database, use a Cacti release whose
-poller maintenance only prunes its own host's registry entries
-([Cacti/cacti#9353](https://github.com/Cacti/cacti/pull/9353)); otherwise one host's
-maintenance can remove a lock held by a process on another host.
+Audit uses the registry only when both of these hold, and keeps its named lock
+otherwise:
 
-#### The process registry must be InnoDB in an HA setup
+* Cacti records which host registered each entry, so that poller maintenance on
+  one host never removes an entry held by a process on another host.  Cacti
+  1.3.0 and the `develop` branch do
+  ([Cacti/cacti#9353](https://github.com/Cacti/cacti/pull/9353)); 1.2.x will
+  once [Cacti/cacti#9360](https://github.com/Cacti/cacti/issues/9360) is
+  released.  On 1.2.x up to and including 1.2.32 one host's maintenance can
+  remove another host's entry, so Audit does not rely on the registry there,
+  even when the table was converted.
+* The `processes` table is InnoDB with the unique `task` key.  Cacti converts it
+  itself during the upgrade; no administrator action is needed.
 
-| Cacti version | `processes` table | Action |
-| --- | --- | --- |
-| 1.2.32 and later 1.2.x | Converted to InnoDB with the unique `task` key by Cacti itself | None |
-| 1.3.0 and later | Converted to InnoDB with the unique `task` key by the 1.3.0 upgrade; the registry also records each row's host | None |
-| 1.2.29 to 1.2.31 | Created as `MEMORY`, keyed on the pid | Convert it by hand, as below, before relying on Audit's locks in an HA setup |
+The named lock is only safe when every Cacti connection goes to one database
+server.  On a database cluster with an older Cacti, upgrade Cacti to a release
+with the host-aware registry.
 
-On Cacti 1.2.29, 1.2.30 or 1.2.31 only, run the same change that 1.2.32 makes,
-once, against the Cacti database, on one node while the poller is stopped
-(between cycles).  Galera does not replicate changes to the rows of a `MEMORY`
-table, so the table is made InnoDB first, and the `DELETE`, which keeps the
-newest row of any task registered twice, then reaches every node before the
-unique key, which can not be added while duplicates exist:
-
-```sql
-ALTER TABLE processes ENGINE=InnoDB;
-
-DELETE older
-	FROM processes AS older
-	INNER JOIN processes AS newer
-	ON older.tasktype = newer.tasktype
-	AND older.taskname = newer.taskname
-	AND older.taskid = newer.taskid
-	AND older.id < newer.id;
-
-ALTER TABLE processes ADD UNIQUE KEY `task` (`tasktype`, `taskname`, `taskid`);
-```
-
-Each node converts its own `MEMORY` rows, and the `DELETE` replicates the rows
-it removed rather than its condition, so nodes that held different
-registrations still differ afterwards.  On a Galera cluster, stop the poller on
-every Cacti host and run `TRUNCATE TABLE processes;` in place of the `DELETE`,
-which empties the registry on every node before the key is added; the registry
-only holds short-lived entries.
-
-Check the result with:
-
-```sql
-SELECT t.ENGINE,
-	(SELECT COUNT(*)
-		FROM information_schema.STATISTICS AS s
-		WHERE s.TABLE_SCHEMA = t.TABLE_SCHEMA
-		AND s.TABLE_NAME = t.TABLE_NAME
-		AND s.INDEX_NAME = 'task'
-		AND s.NON_UNIQUE = 0) AS task_key
-	FROM information_schema.TABLES AS t
-	WHERE t.TABLE_SCHEMA = SCHEMA()
-	AND t.TABLE_NAME = 'processes';
-```
-
-which should report `InnoDB` and a `task_key` of 3.  Audit detects the converted
-table and uses the registry from then on.  Do not run it on other Cacti
-versions: later ones convert the table themselves.  A single database server
-without failover does not need the change.
+An entry expires 30 seconds after it was taken, and its holder also removes it
+when PHP shuts down, including after a fatal error.  A holder that is killed
+outright blocks the activation until its entry expires, and the next poller
+cycle then completes it.
 
 ## Remote Syslog
 

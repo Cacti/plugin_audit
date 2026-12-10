@@ -15,7 +15,7 @@ beforeAll(function () {
 	require_once dirname(__DIR__, 2) . '/setup.php';
 });
 
-it('reports the config as always valid', function () {
+it('reports the config as valid on a supported PHP', function () {
 	expect(plugin_audit_check_config())->toBeTrue();
 });
 

@@ -117,7 +117,7 @@ function audit_test_reset_db_mocks() {
 }
 
 /**
- * Stands in for Cacti 1.2.32's cluster-safe process registry and puts
+ * Stands in for a host-aware, cluster-safe process registry and puts
  * audit_task_lock() on a fake clock that advances by each pause. The winning
  * insert reports row id 41.
  *
@@ -129,6 +129,7 @@ function audit_test_reset_db_mocks() {
 function audit_test_task_registry(array $results = [true]): void {
 	$GLOBALS['__test_processes']['results']    = $results;
 	$GLOBALS['audit_task_registry_ensure']     = fn () => true;
+	$GLOBALS['audit_task_registry_hostname']   = fn () => 'poller-a';
 	$GLOBALS['audit_task_lock_clock']          = function (int $usec): float {
 		if ($usec > 0) {
 			$GLOBALS['__test_processes']['paused'][] = $usec;
@@ -210,8 +211,62 @@ if (!function_exists('db_execute_prepared')) {
 	 * @return bool
 	 */
 	function db_execute_prepared($sql, $params = []) {
-		return audit_test_db_result('db_execute_prepared', $sql, $params, true);
+		$unmatched = new stdClass();
+		$result    = audit_test_db_result('db_execute_prepared', $sql, $params, $unmatched);
+
+		if ($result !== $unmatched) {
+			return $result;
+		}
+
+		return audit_test_is_settings_write((string) $sql) ? audit_test_settings_update($sql, $params) : true;
 	}
+}
+
+/**
+ * Whether a statement is one of the settings writes audit_test_settings_update()
+ * applies to the stubbed settings.
+ *
+ * @param string $sql The statement.
+ *
+ * @return bool
+ */
+function audit_test_is_settings_write(string $sql): bool {
+	return (str_starts_with($sql, 'UPDATE settings') && str_contains($sql, 'AND value = ?'))
+		|| (str_starts_with($sql, 'INSERT INTO settings') && str_contains($sql, 'GREATEST('));
+}
+
+/**
+ * Applies a settings write to the stubbed settings: a compare-and-set
+ * (SET value = ? WHERE name = ? AND value = ?), reporting through
+ * db_affected_rows() whether it changed the row, or a monotonic epoch upsert
+ * (VALUES (name, value) ... GREATEST), which keeps the larger value.
+ *
+ * @param string $sql    The statement.
+ * @param array  $params Its parameters.
+ *
+ * @return bool
+ */
+function audit_test_settings_update($sql, array $params): bool {
+	if (str_contains($sql, 'GREATEST(')) {
+		[$name, $value] = $params;
+
+		$GLOBALS['__test_config_options'][$name] = (string) max((int) ($GLOBALS['__test_config_options'][$name] ?? 0), (int) $value);
+
+		return true;
+	}
+
+	if (count($params) === 3) {
+		[$value, $name, $expected] = $params;
+		$changed                   = ($GLOBALS['__test_config_options'][$name] ?? '') === $expected;
+
+		if ($changed) {
+			$GLOBALS['__test_config_options'][$name] = $value;
+		}
+
+		audit_test_set_affected_rows($changed ? 1 : 0);
+	}
+
+	return true;
 }
 
 if (!function_exists('db_fetch_assoc')) {
@@ -573,7 +628,9 @@ if (!function_exists('is_realm_allowed')) {
 	 *
 	 * @return bool
 	 */
-	function is_realm_allowed($realm) {
+	function is_realm_allowed($realm, $check_user = false) {
+		$GLOBALS['__test_realm_checks'][] = [$realm, $check_user];
+
 		return true;
 	}
 }

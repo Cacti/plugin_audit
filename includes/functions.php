@@ -229,8 +229,11 @@ function audit_process_page_data(string $page, mixed $drop_action, array $select
 /**
  * Determines whether a field name looks like it holds a credential/secret
  * (password, token, API key, community string, etc.), based on a
- * case-insensitive keyword match. Called from audit_redact_sensitive_data()
- * to decide which fields to redact before logging request data.
+ * case-insensitive keyword match. A Cacti custom data input value, posted
+ * as value_<field id>, is judged by its data input field's name instead,
+ * since the posted name says nothing about it. Called from
+ * audit_redact_sensitive_data() to decide which fields to redact before
+ * logging request data.
  *
  * @param mixed $key The field name to check.
  *
@@ -238,7 +241,80 @@ function audit_process_page_data(string $page, mixed $drop_action, array $select
  *                   false on a regex engine error.
  */
 function audit_is_sensitive_key(mixed $key): int|false {
-	return preg_match('/(?:pass(?:word)?|phrase|token|secret|api[_-]?key|private[_-]?key|community|credential|authorization|authentication)/i', (string) $key);
+	$key = (string) $key;
+
+	if (preg_match('/^value_([0-9]+)$/', $key, $matches)) {
+		return audit_is_sensitive_input_field((int) $matches[1]) ? 1 : 0;
+	}
+
+	return audit_is_sensitive_name($key);
+}
+
+/**
+ * Whether a name contains one of the words that mark a credential.
+ *
+ * @param string $name The field or data input field name.
+ *
+ * @return int|false 1 when sensitive, 0 when not, false on a regex error.
+ */
+function audit_is_sensitive_name(string $name): int|false {
+	return preg_match('/(?:pass(?:word)?|phrase|pwd|pw$|token|secret|api[_-]?key|priv(?:ate)?[_-]?key|community|(?:read|write)string|credential|authorization|authentication)/i', $name);
+}
+
+/**
+ * Whether a Cacti data input field holds a credential, judged by its name
+ * and data name. A field that cannot be read is treated as sensitive, since
+ * its value cannot be shown to be harmless.
+ *
+ * @param int $id The data_input_fields id.
+ *
+ * @return bool
+ */
+function audit_is_sensitive_input_field(int $id): bool {
+	return audit_input_fields_sensitivity([$id])[$id];
+}
+
+/**
+ * Whether each of the given data input fields holds a credential, looked up
+ * in one query and cached for the request. At most 1000 uncached ids are
+ * looked up per call; any further id is treated as sensitive unread, so a
+ * request cannot multiply the queries this makes.
+ *
+ * @param array<int,int> $ids The data_input_fields ids.
+ *
+ * @return array<int,bool> Sensitivity keyed by id.
+ */
+function audit_input_fields_sensitivity(array $ids): array {
+	static $cache = [];
+
+	$ids      = array_values(array_unique(array_map('intval', $ids)));
+	$uncached = array_values(array_diff($ids, array_keys($cache)));
+	$pending  = array_slice($uncached, 0, 1000);
+
+	// Ids past the bound, and ids the query does not return, stay redacted.
+	foreach ($uncached as $id) {
+		$cache[$id] = true;
+	}
+
+	if ($pending !== []) {
+		$rows = db_fetch_assoc_prepared('SELECT id, name, data_name
+			FROM data_input_fields
+			WHERE id IN (' . implode(', ', array_fill(0, count($pending), '?')) . ')',
+			$pending);
+
+		foreach (is_array($rows) ? $rows : [] as $row) {
+			$cache[(int) $row['id']] = audit_is_sensitive_name((string) ($row['data_name'] ?? '')) !== 0
+				|| audit_is_sensitive_name((string) ($row['name'] ?? '')) !== 0;
+		}
+	}
+
+	$sensitivity = [];
+
+	foreach ($ids as $id) {
+		$sensitivity[$id] = $cache[$id] ?? true;
+	}
+
+	return $sensitivity;
 }
 
 /**
@@ -248,15 +324,27 @@ function audit_is_sensitive_key(mixed $key): int|false {
  * log. Called from audit_record_event() and this plugin's CLI/request
  * capture functions before storing submitted data.
  *
- * @param mixed $data The data to redact; non-array values are returned
- *                    unchanged.
+ * @param mixed $data     The data to redact; non-array values are returned
+ *                        unchanged.
+ * @param bool  $resolved Whether the data input fields named anywhere in
+ *                        $data were already looked up; true on recursion.
  *
  * @return mixed The redacted data, or the original value when $data is
  *               not an array.
  */
-function audit_redact_sensitive_data(mixed $data): mixed {
+function audit_redact_sensitive_data(mixed $data, bool $resolved = false): mixed {
 	if (!is_array($data)) {
 		return $data;
+	}
+
+	// One bounded lookup for every custom data input value in the whole tree,
+	// so nesting the fields in sibling arrays can not multiply the queries.
+	if (!$resolved) {
+		$input_ids = audit_input_field_ids($data);
+
+		if ($input_ids !== []) {
+			audit_input_fields_sensitivity($input_ids);
+		}
 	}
 
 	$redacted = [];
@@ -265,13 +353,36 @@ function audit_redact_sensitive_data(mixed $data): mixed {
 		if (audit_is_sensitive_key($key)) {
 			$redacted[$key] = '[REDACTED]';
 		} elseif (is_array($value)) {
-			$redacted[$key] = audit_redact_sensitive_data($value);
+			$redacted[$key] = audit_redact_sensitive_data($value, true);
 		} else {
 			$redacted[$key] = audit_redact_sensitive_value($value);
 		}
 	}
 
 	return $redacted;
+}
+
+/**
+ * The data input field ids of every value_<id> key anywhere in a tree.
+ *
+ * @param array $data The submitted data.
+ *
+ * @return array<int,int>
+ */
+function audit_input_field_ids(array $data): array {
+	$ids = [];
+
+	foreach ($data as $key => $value) {
+		if (preg_match('/^value_([0-9]+)$/', (string) $key, $matches)) {
+			$ids[] = (int) $matches[1];
+		}
+
+		if (is_array($value)) {
+			array_push($ids, ...audit_input_field_ids($value));
+		}
+	}
+
+	return $ids;
 }
 
 /**
@@ -684,10 +795,90 @@ function audit_retention_cutoff(mixed $retention, ?DateTimeImmutable $now = null
 }
 
 /**
+ * Why an external audit log path may not be written, or '' when it may.
+ *
+ * Audit events carry text any client can submit, so the file must never be
+ * one the web server executes or serves. As Cacti requires of its own log
+ * paths, the path must be absolute, end in .log and hold no markup or control
+ * characters; and when it lies under the Cacti directory it must be in log/,
+ * which Cacti protects from web access. Its directory must exist.
+ *
+ * @param string $path The configured external log path.
+ *
+ * @return string The reason the path is refused, or '' when it is usable.
+ */
+function audit_external_log_path_error(string $path): string {
+	global $config;
+
+	if ($path === '') {
+		return 'Destination is not configured.';
+	}
+
+	if (!str_ends_with(strtolower($path), '.log') ||
+		preg_match('/[\x00-\x1f\x7f<>"\'`]/', $path) ||
+		!preg_match('#^(?:/|[A-Za-z]:[\\\\/])#', $path)) {
+		return 'Destination must be an absolute path to a .log file without markup or control characters.';
+	}
+
+	$resolved = realpath(dirname($path));
+
+	if ($resolved === false) {
+		return 'Destination directory does not exist.';
+	}
+
+	// Both the directory as written, which is how a web server maps it, and
+	// the directory it resolves to are checked against the Cacti directory as
+	// written and as resolved, so a symlinked plugin or Cacti directory can not
+	// carry the file out of the check, while a symlinked log/ still passes.
+	$base_path = defined('CACTI_PATH_BASE') ? CACTI_PATH_BASE : (string) ($config['base_path'] ?? '');
+	$bases     = array_unique(array_filter([audit_lexical_path($base_path), audit_lexical_path((string) realpath($base_path))]));
+	$logs      = array_filter([audit_lexical_path($base_path . '/log'), audit_lexical_path((string) realpath($base_path . '/log'))]);
+
+	foreach ([audit_lexical_path(dirname($path)), audit_lexical_path($resolved)] as $directory) {
+		foreach ($bases as $base) {
+			if (($directory === $base || str_starts_with($directory . '/', $base . '/')) && !in_array($directory, $logs, true)) {
+				return 'Destination inside the Cacti directory must be in its log directory.';
+			}
+		}
+	}
+
+	return '';
+}
+
+/**
+ * Normalize an absolute path without resolving symbolic links: unify
+ * separators and fold '.', '..' and repeated separators.
+ *
+ * @param string $path The path.
+ *
+ * @return string The normalized path, or '' for an empty path.
+ */
+function audit_lexical_path(string $path): string {
+	if ($path === '') {
+		return '';
+	}
+
+	$path     = str_replace('\\', '/', $path);
+	$prefix   = preg_match('#^[A-Za-z]:#', $path) ? substr($path, 0, 2) : '';
+	$segments = [];
+
+	foreach (explode('/', substr($path, strlen($prefix))) as $segment) {
+		if ($segment === '..') {
+			array_pop($segments);
+		} elseif ($segment !== '' && $segment !== '.') {
+			$segments[] = $segment;
+		}
+	}
+
+	return $prefix . '/' . implode('/', $segments);
+}
+
+/**
  * Appends a message to an existing external log file under an exclusive
  * lock, refusing to write to a missing file, non-regular file, or
  * symlink (to avoid a misconfigured/tampered destination silently
- * dropping or redirecting audit data). Called from
+ * dropping or redirecting audit data), or to a path that
+ * audit_external_log_path_error() refuses. Called from
  * audit_deliver_external_event() and audit_retry_external_logs() when
  * delivering an event to the configured external log path.
  *
@@ -702,7 +893,13 @@ function audit_retention_cutoff(mixed $retention, ?DateTimeImmutable $now = null
  *                              message on failure.
  */
 function audit_append_external_log(string $path, string $message): array {
-	if ($path == '' || !is_file($path) || is_link($path)) {
+	$error = audit_external_log_path_error($path);
+
+	if ($error !== '') {
+		return ['status' => 'failed', 'error' => $error];
+	}
+
+	if (!is_file($path) || is_link($path)) {
 		return ['status' => 'failed', 'error' => 'Destination is not a regular file or is a symbolic link.'];
 	}
 
@@ -769,9 +966,15 @@ function audit_deliver_external_event(int $id): void {
 		return;
 	}
 
-	$path = read_config_option('audit_log_external_path');
+	$path = (string) read_config_option('audit_log_external_path');
 
-	if ($path == '' || !is_file($path) || is_link($path)) {
+	if (audit_external_log_path_error($path) !== '') {
+		audit_set_external_status($id, 'failed', audit_external_log_path_error($path));
+
+		return;
+	}
+
+	if (!is_file($path) || is_link($path)) {
 		audit_set_external_status($id, 'failed', 'Destination is not a regular file or is a symbolic link.');
 
 		return;
@@ -797,9 +1000,9 @@ function audit_retry_external_logs(): void {
 		return;
 	}
 
-	$path = read_config_option('audit_log_external_path');
+	$path = (string) read_config_option('audit_log_external_path');
 
-	if ($path == '' || !is_file($path) || is_link($path)) {
+	if (audit_external_log_path_error($path) !== '' || !is_file($path) || is_link($path)) {
 		return;
 	}
 
@@ -1517,38 +1720,45 @@ function audit_task_registry_ensure(): ?callable {
 }
 
 /**
- * Whether Cacti's register_process() reports its own INSERT IGNORE: Cacti
- * 1.2.32 and later 1.2.x (with cacti_process_registry_ensure_table()) and
- * 1.3.0 (whose host-aware registry records each row's host, with
- * cacti_process_registry_hostname()). Unit tests put a stand-in in
+ * Whether Cacti's process registry records the host of each row, so that
+ * poller maintenance on one host never retires a holder on another host
+ * (Cacti develop/1.3.0 through Cacti/cacti#9353, and 1.2.x once
+ * Cacti/cacti#9360 is released). Such a core's register_process() also
+ * reports whether its own insert won. Unit tests put a stand-in in
  * $GLOBALS['audit_task_registry_hostname'].
  *
  * @return bool
  */
-function audit_task_core_registers(): bool {
-	return audit_task_registry_ensure() !== null
-		|| is_callable($GLOBALS['audit_task_registry_hostname'] ?? 'cacti_process_registry_hostname');
+function audit_task_registry_host_aware(): bool {
+	return is_callable($GLOBALS['audit_task_registry_hostname'] ?? 'cacti_process_registry_hostname');
 }
 
 /**
- * Whether the process registry can admit exactly one holder across a cluster.
+ * Whether the process registry can admit exactly one holder across a
+ * cluster: the core must be host-aware, and the table InnoDB with the unique
+ * task key. A registry whose maintenance prunes rows of other hosts (Cacti
+ * 1.2.29 to 1.2.32 without Cacti/cacti#9360) is not, so the caller keeps its
+ * named lock there.
  *
  * @return bool
  */
 function audit_task_registry_ready(): bool {
+	if (!audit_task_registry_host_aware()) {
+		return false;
+	}
+
 	$ensure = audit_task_registry_ensure();
 
 	if ($ensure !== null) {
 		return (bool) $ensure();
 	}
 
-	/* Cacti 1.3.0, or 1.2.29 to 1.2.31 once an administrator converted the table as the README describes */
 	return audit_task_registry_converted();
 }
 
 /**
  * Whether the processes table is InnoDB with the unique `task` key, as the
- * README's conversion leaves it. The answer is cached for the process in
+ * Cacti 1.3.0 upgrade leaves it. The answer is cached for the process in
  * $GLOBALS['audit_task_registry_converted'], which unit tests unset.
  *
  * @return bool
@@ -1588,17 +1798,7 @@ function audit_task_registry_converted(): bool {
  * @return bool
  */
 function audit_task_register(string $task, int $taskid, int $timeout): bool {
-	if (audit_task_core_registers()) {
-		$won = (bool) register_process('audit', $task, $taskid, (int) getmypid(), $timeout);
-	} else {
-		db_execute_prepared('INSERT IGNORE INTO processes (tasktype, taskname, taskid, pid, timeout, started, last_update)
-			VALUES (?, ?, ?, ?, ?, NOW(), NOW())',
-			['audit', $task, $taskid, (int) getmypid(), $timeout]);
-
-		$won = db_affected_rows() > 0;
-	}
-
-	if (!$won) {
+	if (!register_process('audit', $task, $taskid, (int) getmypid(), $timeout)) {
 		return false;
 	}
 
@@ -1610,41 +1810,69 @@ function audit_task_register(string $task, int $taskid, int $timeout): bool {
 
 	$GLOBALS['audit_task_lock_rows'][$task . ':' . $taskid] = (int) $id;
 
+	audit_task_release_on_shutdown();
+
 	return true;
+}
+
+/**
+ * Register audit_task_release_all() as a shutdown function, once per process.
+ *
+ * @return void
+ */
+function audit_task_release_on_shutdown(): void {
+	static $registered = false;
+
+	if (!$registered) {
+		$registered = true;
+
+		register_shutdown_function('audit_task_release_all');
+	}
+}
+
+/**
+ * Release every task this process still holds. Runs at shutdown, so a holder
+ * that stops on a fatal error or exit(), which skip its finally block, frees
+ * its row at once. A process that is killed outright runs no shutdown
+ * function; its row expires after the short timeout it registered with.
+ *
+ * @return void
+ */
+function audit_task_release_all(): void {
+	foreach (array_keys($GLOBALS['audit_task_lock_rows'] ?? []) as $key) {
+		$split = strrpos((string) $key, ':');
+
+		audit_task_unlock(substr((string) $key, 0, $split), (int) substr((string) $key, $split + 1));
+	}
 }
 
 /**
  * Hold an Audit task in Cacti's process registry instead of a named lock.
  *
  * GET_LOCK() belongs to one database server, so two Galera nodes can grant
- * the same lock (Cacti/plugin_syslog#502). From Cacti 1.2.32 the registry is
- * an InnoDB table with a unique task key, and register_process() reports
- * whether its insert won, so one holder is admitted across the cluster. On
- * Cacti 1.2.29 to 1.2.31 the same holds once the table has been converted by
- * hand. Otherwise the caller keeps its named lock.
+ * the same lock (Cacti/plugin_syslog#502). A host-aware registry is an
+ * InnoDB table with a unique task key whose maintenance only prunes its own
+ * host's rows, and its register_process() reports whether its insert won, so
+ * one holder is admitted across the cluster and across Cacti hosts.
+ * Otherwise the caller keeps its named lock.
  *
  * register_process_start() is not used: it treats a holder running another
  * script as dead and takes over, and signals a holder that outlives its
  * timeout. Here a holder is never signalled. An entry older than $timeout
- * seconds is retired, so $timeout must exceed the longest legitimate run,
- * except that with $pid_is_local an expired entry is kept while its process
- * still runs.
+ * seconds is retired on age alone, so $timeout must exceed the longest
+ * legitimate run; keep it short, since it is also how long a killed holder
+ * blocks the task. A holder that ends normally or on a fatal error releases
+ * its row at once.
  *
- * $pid_is_local is only for tasks that run from the command line and whose
- * $taskid is this host's poller id: the entry's pid then names a process on
- * this host and can be probed here. Any other task expires on age alone.
- *
- * @param string $task         Task name, unique among Audit tasks.
- * @param int    $taskid       Task id.
- * @param int    $wait         Seconds to wait for another holder; 0 tries once.
- * @param int    $timeout      Seconds after which the entry counts as abandoned.
- * @param bool   $pid_is_local Retire an expired entry only once its process
- *                             has exited.
+ * @param string $task    Task name, unique among Audit tasks.
+ * @param int    $taskid  Task id.
+ * @param int    $wait    Seconds to wait for another holder; 0 tries once.
+ * @param int    $timeout Seconds after which the entry counts as abandoned.
  *
  * @return bool|null Whether the task was acquired, or null when the caller
  *                   must use its named lock.
  */
-function audit_task_lock(string $task, int $taskid, int $wait, int $timeout, bool $pid_is_local = false): ?bool {
+function audit_task_lock(string $task, int $taskid, int $wait, int $timeout): ?bool {
 	if (!audit_task_registry_ready()) {
 		return null;
 	}
@@ -1657,38 +1885,12 @@ function audit_task_lock(string $task, int $taskid, int $wait, int $timeout, boo
 			return true;
 		}
 
-		if ($pid_is_local) {
-			$holder = db_fetch_row_prepared('SELECT id, pid
-				FROM processes
-				WHERE tasktype = ?
-				AND taskname = ?
-				AND taskid = ?
-				AND UNIX_TIMESTAMP(started) + timeout < UNIX_TIMESTAMP()',
-				['audit', $task, $taskid]);
-
-			$pid = is_array($holder) ? (int) ($holder['pid'] ?? 0) : 0;
-
-			/* A signal-0 probe where EPERM also means running; without posix_kill()
-			 * nothing can be shown to have exited, so the holder counts as running.
-			 * Probed here rather than through Cacti, whose helper differs by release. */
-			$exited = $pid > 0 && function_exists('posix_kill')
-				&& !posix_kill($pid, 0) && posix_get_last_error() !== 1;
-
-			$swept = $exited && db_execute_prepared('DELETE FROM processes
-				WHERE id = ?
-				AND tasktype = ?
-				AND taskname = ?
-				AND taskid = ?
-				AND UNIX_TIMESTAMP(started) + timeout < UNIX_TIMESTAMP()',
-				[(int) $holder['id'], 'audit', $task, $taskid]);
-		} else {
-			$swept = db_execute_prepared('DELETE FROM processes
-				WHERE tasktype = ?
-				AND taskname = ?
-				AND taskid = ?
-				AND UNIX_TIMESTAMP(started) + timeout < UNIX_TIMESTAMP()',
-				['audit', $task, $taskid]);
-		}
+		$swept = db_execute_prepared('DELETE FROM processes
+			WHERE tasktype = ?
+			AND taskname = ?
+			AND taskid = ?
+			AND UNIX_TIMESTAMP(started) + timeout < UNIX_TIMESTAMP()',
+			['audit', $task, $taskid]);
 
 		if ($swept && db_affected_rows() > 0 && audit_task_register($task, $taskid, $timeout)) {
 			return true;
@@ -1738,6 +1940,48 @@ function audit_task_unlock(string $task, int $taskid): void {
 		AND taskname = ?
 		AND taskid = ?',
 		[$id, 'audit', $task, $taskid]);
+}
+
+/**
+ * Atomically move the authentication auditing state from the value this
+ * caller observed to a new one; true only when this update made the change.
+ * A missing state row is created with the observed value first.
+ *
+ * @param string $expected The state value the caller read.
+ * @param string $state    The state to move to.
+ *
+ * @return bool
+ */
+function audit_swap_auth_log_state(string $expected, string $state): bool {
+	db_execute_prepared('INSERT IGNORE INTO settings (name, value)
+		VALUES (?, ?)',
+		['audit_auth_log_last_state', $expected]);
+
+	db_execute_prepared('UPDATE settings
+		SET value = ?
+		WHERE name = ?
+		AND value = ?',
+		[$state, 'audit_auth_log_last_state', $expected]);
+
+	return db_affected_rows() > 0;
+}
+
+/**
+ * Raise an epoch setting to at least the given value in one statement, so a
+ * late write of an older epoch leaves a newer one in place.
+ *
+ * @param string $name  The setting name.
+ * @param int    $epoch The epoch to raise it to.
+ *
+ * @return bool Whether the write succeeded.
+ */
+function audit_raise_epoch_setting(string $name, int $epoch): bool {
+	// A value that is not a plain integer is replaced, so the casts never meet
+	// one, which strict SQL mode would reject.
+	return (bool) db_execute_prepared('INSERT INTO settings (name, value)
+		VALUES (?, ?)
+		ON DUPLICATE KEY UPDATE value = IF(value REGEXP \'^[0-9]+$\', GREATEST(CAST(value AS UNSIGNED), CAST(VALUES(value) AS UNSIGNED)), VALUES(value))',
+		[$name, (string) $epoch]);
 }
 
 /**
@@ -1804,8 +2048,9 @@ function audit_poll_user_log(): void {
 		// between the two reads would otherwise fall below the final
 		// activation floor and never be ingested. The process registry is
 		// shared by every database node; without a cluster-safe registry the
-		// named lock is kept.
-		$registered    = audit_task_lock('auth_log_activation', 0, 5, 300);
+		// named lock is kept. The transition is a few writes, so a 30 second
+		// expiry is ample and bounds how long a killed holder blocks it.
+		$registered    = audit_task_lock('auth_log_activation', 0, 5, 30);
 		$lock_acquired = $registered ?? (bool) db_fetch_cell("SELECT GET_LOCK('audit_auth_log_activation', 5)");
 
 		if (!$lock_acquired) {
@@ -1830,9 +2075,32 @@ function audit_poll_user_log(): void {
 				return;
 			}
 
-			set_config_option('audit_auth_log_last_state', 'on');
-			set_config_option('audit_user_log_watermark_epoch', (string) $activation_epoch);
-			set_config_option('audit_user_log_activation_epoch', (string) $activation_epoch);
+			// The lock can expire while its holder stalls, so the transition is
+			// published by compare-and-set: claim it as 'activating:<epoch>',
+			// raise both epochs, then move the claim to 'on'. Only 'on' starts
+			// ingestion, so an unfinished claim is redone by the next poller
+			// rather than read as an activation, and a holder overtaken by a
+			// successor's claim publishes nothing. Epochs only ever rise, and a
+			// successor never claims an epoch older than the claim it replaces,
+			// so a stalled holder's late writes can not undo a successor's.
+			if (str_starts_with($last_state, 'activating:')) {
+				$activation_epoch = max($activation_epoch, (int) substr($last_state, 11));
+			}
+
+			$claim = 'activating:' . $activation_epoch;
+
+			if (!audit_swap_auth_log_state($last_state, $claim)) {
+				return;
+			}
+
+			// Publish only once both epochs are written; otherwise the claim stays
+			// unfinished and the next cycle redoes it.
+			if (audit_raise_epoch_setting('audit_user_log_watermark_epoch', $activation_epoch) &&
+				audit_raise_epoch_setting('audit_user_log_activation_epoch', $activation_epoch)) {
+				audit_swap_auth_log_state($claim, 'on');
+			} else {
+				audit_report_ingestion_unavailable('activation_epoch_write_failed');
+			}
 		} finally {
 			if ($registered !== null) {
 				audit_task_unlock('auth_log_activation', 0);
@@ -2296,9 +2564,12 @@ function audit_settings_field_groups(array $post): array {
  * generic request-capture flow, before Cacti core processes the
  * settings save.
  *
+ * @param array|null $post The submitted POST fields; read from the request
+ *                         when null.
+ *
  * @return void
  */
-function audit_enforce_syslog_settings_request(): void {
+function audit_enforce_syslog_settings_request(?array $post = null): void {
 	$page   = basename($_SERVER['SCRIPT_NAME'] ?? '');
 	$method = $_SERVER['REQUEST_METHOD'] ?? '';
 
@@ -2306,7 +2577,7 @@ function audit_enforce_syslog_settings_request(): void {
 		return;
 	}
 
-	$post = filter_input_array(INPUT_POST, FILTER_UNSAFE_RAW);
+	$post ??= filter_input_array(INPUT_POST, FILTER_UNSAFE_RAW);
 	$post = is_array($post) ? $post : [];
 
 	if (($post['action'] ?? '') !== 'save' || ($post['tab'] ?? '') !== 'audit') {
@@ -2366,6 +2637,24 @@ function audit_enforce_syslog_settings_request(): void {
 		exit;
 	}
 
+	// Validated exactly as Cacti will store it, so a value accepted here is one later writes accept.
+	$external_path = isset($post['audit_log_external_path']) && is_scalar($post['audit_log_external_path'])
+		? (string) $post['audit_log_external_path']
+		: '';
+	$path_error    = $external_path !== '' ? audit_external_log_path_error($external_path) : '';
+
+	if ($path_error !== '') {
+		// @codeCoverageIgnoreStart
+		raise_message(
+			'audit_external_log_path',
+			__('The External Audit Log File Path was not saved: %s', $path_error, 'audit'),
+			MESSAGE_LEVEL_ERROR
+		);
+		header('Location: settings.php?tab=audit');
+		exit;
+		// @codeCoverageIgnoreEnd
+	}
+
 	$names = [
 		'receiver', 'port', 'transport', 'format', 'facility', 'application',
 		'node_id', 'timeout', 'udp_max_size', 'retry_base', 'retry_max',
@@ -2405,6 +2694,52 @@ function audit_enforce_syslog_settings_request(): void {
 		header('Location: settings.php?tab=audit');
 		exit;
 	}
+}
+
+/**
+ * Whether the logged-in user holds the realm Cacti requires for a core page,
+ * as include/auth.php will check after the config_insert hook has run. A
+ * request without a session user, or for a page Cacti maps to no realm, is
+ * not allowed.
+ *
+ * @param string $page The requested page's file name.
+ *
+ * @return bool
+ */
+function audit_request_page_allowed(string $page): bool {
+	global $user_auth_realm_filenames;
+
+	if (empty($_SESSION['sess_user_id']) || !function_exists('is_realm_allowed')) {
+		return false;
+	}
+
+	$realm = (int) ($user_auth_realm_filenames[$page] ?? 0);
+
+	// Passing the user id skips the session-cache upkeep, which can print a
+	// redirect marker and exit before this request is audited.
+	return $realm > 0 && is_realm_allowed($realm, (int) $_SESSION['sess_user_id']);
+}
+
+/**
+ * The bulk-action object ids and action a request submitted, for
+ * audit_process_page_data(). The config_insert hook runs before Cacti checks
+ * the login and the page's realm, so they are only decoded for a user Cacti
+ * will let use the page; otherwise no objects are looked up.
+ *
+ * @param array  $post The submitted POST fields.
+ * @param string $page The requested page's file name.
+ *
+ * @return array{0: array, 1: mixed} The selected ids, and the drp_action
+ *                                   value or false when none applies.
+ */
+function audit_request_selected_items(array $post, string $page): array {
+	if (!isset($post['selected_items']) || !is_string($post['selected_items']) || !audit_request_page_allowed($page)) {
+		return [[], false];
+	}
+
+	$selected_items = sanitize_unserialize_selected_items($post['selected_items']);
+
+	return [is_array($selected_items) ? $selected_items : [], $post['drp_action'] ?? false];
 }
 
 /**
@@ -2457,18 +2792,11 @@ function audit_config_insert(): void {
 			$action = 'disable';
 		}
 
-		// sanitize and serialize selected items
-		if (isset($post['selected_items']) && is_string($post['selected_items'])) {
-			$selected_items = @unserialize(stripslashes($post['selected_items']), ['allowed_classes' => false]);
-			$selected_items = is_array($selected_items) ? $selected_items : [];
-			$drop_action    = $post['drp_action'] ?? false;
-		} else {
-			$selected_items = [];
-			$drop_action    = false;
-		}
+		$page = basename($_SERVER['SCRIPT_NAME']);
+
+		[$selected_items, $drop_action] = audit_request_selected_items($post, $page);
 
 		$target_id   = $post['id'] ?? null;
-		$page        = basename($_SERVER['SCRIPT_NAME']);
 		$verifier    = audit_operation_verifier_for_request($page, $post);
 		$post        = audit_json_encode($post);
 		$user_id     = (isset($_SESSION['sess_user_id']) ? $_SESSION['sess_user_id'] : 0);
@@ -2552,7 +2880,12 @@ function audit_config_insert(): void {
 			$audit_log = $base . '/log/audit.log';
 		}
 
-		if ($external_logging && $audit_log != '' && !file_exists($audit_log)) {
+		$path_error = $external_logging ? audit_external_log_path_error((string) $audit_log) : '';
+
+		if ($path_error !== '') {
+			audit_set_external_status($audit_id, 'failed', $path_error);
+			cacti_log(sprintf('ERROR: Audit Log file \'%s\' is refused: %s', $audit_log, $path_error), false, 'AUDIT');
+		} elseif ($external_logging && !file_exists($audit_log)) {
 			if (is_writable(dirname($audit_log))) {
 				cacti_log(sprintf('NOTE: The Audit Log file \'%s\' does not exist.  Creating it.', $audit_log), false, 'AUDIT');
 
@@ -2566,7 +2899,7 @@ function audit_config_insert(): void {
 			}
 		}
 
-		if ($external_logging && $audit_log != '' && (!is_file($audit_log) || is_link($audit_log))) {
+		if ($external_logging && $path_error === '' && (!is_file($audit_log) || is_link($audit_log))) {
 			$error = 'Destination is not a regular file or is a symbolic link.';
 			audit_set_external_status($audit_id, 'failed', $error);
 			cacti_log(sprintf('ERROR: Audit Log file \'%s\' is not a regular file or is a symbolic link.', $audit_log), false, 'AUDIT');
