@@ -52,7 +52,11 @@ Once this is done, you have to goto Configuration -> Settings -> Audit and defin
 data retention and turn on auditing.
 
 You can also enable file-based logging for ingestion by SIEM or log-analysis
-tools such as Splunk. External records can be written as newline-delimited JSON
+tools such as Splunk. The file path must be absolute and end in `.log`; when it
+is inside the Cacti directory it must be in Cacti's `log/` directory, which is
+not served to browsers. From version 2.0 a path that breaks these rules is
+refused when the settings are saved, and events are not written to it (they
+are marked failed, and are retried once the path is corrected). External records can be written as newline-delimited JSON
 (one JSON object per line) or as single-line text using quoted `key="value"`
 fields. Control characters in text values are escaped so every event remains on
 one line. In JSON output, `post` and `object_data` are native nested structures,
