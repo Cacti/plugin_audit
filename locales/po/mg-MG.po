@@ -370,10 +370,9 @@ msgid "Authentication auditing was not enabled. Run the audit_auth_indexes.php C
 msgstr "Tsy navitrika ny fanaraha-maso ny fanamarinana. Alefaso aloha ny baiko fikojakojana CLI audit_auth_indexes.php."
 
 #: includes/functions.php
-#, fuzzy, php-format
-#| msgid "External Audit Log File Path"
+#, php-format
 msgid "The External Audit Log File Path was not saved: %s"
-msgstr "Lalan'ny rakitry ny tantaran'ny fanaraha-maso ivelany"
+msgstr ""
 
 #: includes/functions.php
 #, php-format

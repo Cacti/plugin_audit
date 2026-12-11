@@ -370,10 +370,9 @@ msgid "Authentication auditing was not enabled. Run the audit_auth_indexes.php C
 msgstr "Ukaguzi wa uthibitishaji haukuwa umewashwa. Tekeleza amri ya matengenezo ya CLI audit_auth_indexes.php kwanza."
 
 #: includes/functions.php
-#, fuzzy, php-format
-#| msgid "External Audit Log File Path"
+#, php-format
 msgid "The External Audit Log File Path was not saved: %s"
-msgstr "Njia ya Faili ya Kumbukumbu ya Ukaguzi wa Nje"
+msgstr ""
 
 #: includes/functions.php
 #, php-format

@@ -371,10 +371,9 @@ msgid "Authentication auditing was not enabled. Run the audit_auth_indexes.php C
 msgstr "لم يتم تمكين تدقيق المصادقة. قم بتشغيل أمر الصيانة من سطر الأوامر audit_auth_indexes.php أولاً."
 
 #: includes/functions.php
-#, fuzzy, php-format
-#| msgid "External Audit Log File Path"
+#, php-format
 msgid "The External Audit Log File Path was not saved: %s"
-msgstr "مسار ملف سجل التدقيق الخارجي"
+msgstr ""
 
 #: includes/functions.php
 #, php-format

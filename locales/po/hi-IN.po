@@ -371,10 +371,9 @@ msgid "Authentication auditing was not enabled. Run the audit_auth_indexes.php C
 msgstr "प्रमाणीकरण ऑडिटिंग सक्षम नहीं थी। पहले audit_auth_indexes.php CLI रखरखाव कमांड चलाएं।"
 
 #: includes/functions.php
-#, fuzzy, php-format
-#| msgid "External Audit Log File Path"
+#, php-format
 msgid "The External Audit Log File Path was not saved: %s"
-msgstr "बाहरी ऑडिट लॉग फ़ाइल पथ"
+msgstr ""
 
 #: includes/functions.php
 #, php-format

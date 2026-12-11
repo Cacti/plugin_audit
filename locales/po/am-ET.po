@@ -370,10 +370,9 @@ msgid "Authentication auditing was not enabled. Run the audit_auth_indexes.php C
 msgstr "የማረጋገጫ ኦዲት አልነቃም ነበር። በመጀመሪያ የaudit_auth_indexes.php CLI የጥገና ትዕዛዝን ያሂዱ።"
 
 #: includes/functions.php
-#, fuzzy, php-format
-#| msgid "External Audit Log File Path"
+#, php-format
 msgid "The External Audit Log File Path was not saved: %s"
-msgstr "የውጫዊ ኦዲት መዝገብ ፋይል መንገድ"
+msgstr ""
 
 #: includes/functions.php
 #, php-format

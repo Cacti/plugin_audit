@@ -371,10 +371,9 @@ msgid "Authentication auditing was not enabled. Run the audit_auth_indexes.php C
 msgstr "ביקורת אימות לא הופעלה. הפעל תחילה את פקודת התחזוקה audit_auth_indexes.php בשורת הפקודה (CLI)."
 
 #: includes/functions.php
-#, fuzzy, php-format
-#| msgid "External Audit Log File Path"
+#, php-format
 msgid "The External Audit Log File Path was not saved: %s"
-msgstr "נתיב קובץ יומן ביקורת חיצוני"
+msgstr ""
 
 #: includes/functions.php
 #, php-format

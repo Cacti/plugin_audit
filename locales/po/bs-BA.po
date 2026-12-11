@@ -369,10 +369,9 @@ msgid "Authentication auditing was not enabled. Run the audit_auth_indexes.php C
 msgstr "Revizija autentifikacije nije bila omogućena. Prvo pokrenite CLI naredbu za održavanje audit_auth_indexes.php."
 
 #: includes/functions.php
-#, fuzzy, php-format
-#| msgid "External Audit Log File Path"
+#, php-format
 msgid "The External Audit Log File Path was not saved: %s"
-msgstr "Putanja datoteke eksternog revizijskog zapisnika"
+msgstr ""
 
 #: includes/functions.php
 #, php-format

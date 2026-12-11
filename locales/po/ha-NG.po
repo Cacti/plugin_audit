@@ -370,10 +370,9 @@ msgid "Authentication auditing was not enabled. Run the audit_auth_indexes.php C
 msgstr "Ba a kunna binciken tabbatar da shaida ba. Da farko gudanar da umarnin kulawa na CLI audit_auth_indexes.php."
 
 #: includes/functions.php
-#, fuzzy, php-format
-#| msgid "External Audit Log File Path"
+#, php-format
 msgid "The External Audit Log File Path was not saved: %s"
-msgstr "Hanyar Fayil ɗin Rajistar Bincike ta Waje"
+msgstr ""
 
 #: includes/functions.php
 #, php-format
