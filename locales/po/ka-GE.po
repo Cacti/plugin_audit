@@ -4,19 +4,7 @@
 # FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
 #
 msgid ""
-msgstr ""
-"Project-Id-Version: Cacti\n"
-"Report-Msgid-Bugs-To: developers@cacti.net\n"
-"POT-Creation-Date: 2026-12-10 17:04-0500\n"
-"PO-Revision-Date: 2026-11-26 01:18+0000\n"
-"Last-Translator: Thomas Vincent <balder.infuser.6n@icloud.com>\n"
-"Language-Team: Georgian <https://translate.cacti.net/projects/cacti/audit/ka/>\n"
-"Language: ka-GE\n"
-"MIME-Version: 1.0\n"
-"Content-Type: text/plain; charset=UTF-8\n"
-"Content-Transfer-Encoding: 8bit\n"
-"Plural-Forms: nplurals=2; plural=n != 1;\n"
-"X-Generator: Weblate 5.11.4\n"
+msgstr "Project-Id-Version: Cacti\nReport-Msgid-Bugs-To: developers@cacti.net\nPOT-Creation-Date: 2026-12-10 17:04-0500\nPO-Revision-Date: 2026-12-15 13:18+0000\nLast-Translator: Ekaterine papava <papava.e@gtu.ge>\nLanguage-Team: Georgian <https://translate.cacti.net/projects/cacti/audit/ka/>\nLanguage: ka-GE\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=2; plural=n != 1;\nX-Generator: Weblate 5.11.4\n"
 
 #: audit.php
 msgid "Syslog test record was written to the local socket. Receiver storage is unconfirmed."
@@ -180,7 +168,7 @@ msgstr "ფილტრების გასუფთავება"
 
 #: audit.php
 msgid "Export"
-msgstr "გატანa"
+msgstr "გატანა"
 
 #: audit.php
 msgid "Export Log Events"
@@ -296,7 +284,7 @@ msgstr "გაუმართავი"
 
 #: audit.php
 msgid "Pending"
-msgstr "რიგშია"
+msgstr "რიგში"
 
 #: audit.php
 msgid "Retry"
@@ -373,7 +361,7 @@ msgstr "ავთენტიფიკაციის აუდიტი არ 
 #: includes/functions.php
 #, php-format
 msgid "The External Audit Log File Path was not saved: %s"
-msgstr ""
+msgstr "გარე აუდიტის ჟურნალის ფაილის ბილიკი არ შენახულა: %s"
 
 #: includes/functions.php
 #, php-format
@@ -383,7 +371,7 @@ msgstr "დაშორებული Syslog-ის პარამეტრე
 #: setup.php
 #, php-format
 msgid "Audit requires PHP %s or later; this server runs PHP %s."
-msgstr ""
+msgstr "აუდიტს სჭირდება PHP %s ან უფრო ახალი. ამ სერვერზე გაშვებულია PHP %s."
 
 #: setup.php
 msgid "Audit Log User"
@@ -492,7 +480,7 @@ msgstr "გარე აუდიტის ჟურნალის ფაილ
 
 #: setup.php
 msgid "Enter the absolute path to the external audit log file. It must end in .log, and when it is inside the Cacti directory it must be in the Cacti log directory."
-msgstr ""
+msgstr "შეიყვანეთ აბსოლუტური ბილიკი გარე აუდიტის ფაილამდე. ის უნდა სრულდებოდეს .log-ით და როცა ის Cacti-ის საქაღალდეშია, ის Cacti-ის ჟურნალის საქაღალდეში უნდა იყოს."
 
 #: setup.php
 msgid "Authentication Auditing"
