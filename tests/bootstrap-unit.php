@@ -195,10 +195,12 @@ function audit_test_db_result($fn, $sql, $params, $default) {
 if (!function_exists('db_execute')) {
 	/**
 	 * @param string $sql
+	 * @param bool   $log
+	 * @param mixed  $db_conn
 	 *
 	 * @return bool
 	 */
-	function db_execute($sql) {
+	function db_execute($sql, $log = true, $db_conn = false) {
 		return audit_test_db_result('db_execute', $sql, [], true);
 	}
 }
@@ -272,10 +274,12 @@ function audit_test_settings_update($sql, array $params): bool {
 if (!function_exists('db_fetch_assoc')) {
 	/**
 	 * @param string $sql
+	 * @param bool   $log
+	 * @param mixed  $db_conn
 	 *
 	 * @return array
 	 */
-	function db_fetch_assoc($sql) {
+	function db_fetch_assoc($sql, $log = true, $db_conn = false) {
 		return audit_test_db_result('db_fetch_assoc', $sql, [], []);
 	}
 }
