@@ -453,8 +453,6 @@ function audit_check_upgrade(): void {
 			api_plugin_enable_hooks('audit');
 		}
 
-		db_execute('ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS object_data LONGBLOB');
-
 		if (db_column_exists('audit_log', 'outcome')) {
 			if (!db_column_exists('audit_log', 'request_status')) {
 				db_execute("ALTER TABLE audit_log CHANGE COLUMN outcome request_status varchar(20) NOT NULL DEFAULT 'unknown'");
@@ -471,10 +469,11 @@ function audit_check_upgrade(): void {
 			WHEN 'request_completed' THEN 'completed'
 			WHEN 'request_failed' THEN 'failed'
 			ELSE request_status END");
-		db_execute("ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS external_status varchar(20) NOT NULL DEFAULT 'unknown' AFTER object_data");
-		db_execute('ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS external_error varchar(1024) DEFAULT NULL AFTER external_status');
-		audit_upgrade_event_schema();
-		audit_setup_syslog_table();
+
+		if (!audit_upgrade_event_schema() || !audit_setup_syslog_table()) {
+			return;
+		}
+
 		audit_setup_user_log_state_table();
 		audit_persist_auth_defaults();
 		audit_setup_realms();
@@ -550,8 +549,6 @@ function audit_replicate_out(array $data): array {
 			cacti_log('INFO: Audit Log table exists, checking schema', false, 'REPLICATE');
 		}
 
-		db_execute('ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS object_data LONGBLOB', true, $rcnn_id);
-
 		if (db_column_exists('audit_log', 'outcome', false, $rcnn_id)) {
 			if (!db_column_exists('audit_log', 'request_status', false, $rcnn_id)) {
 				db_execute("ALTER TABLE audit_log CHANGE COLUMN outcome request_status varchar(20) NOT NULL DEFAULT 'unknown'", true, $rcnn_id);
@@ -568,8 +565,6 @@ function audit_replicate_out(array $data): array {
 			WHEN 'request_completed' THEN 'completed'
 			WHEN 'request_failed' THEN 'failed'
 			ELSE request_status END", true, $rcnn_id);
-		db_execute("ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS external_status varchar(20) NOT NULL DEFAULT 'unknown' AFTER object_data", true, $rcnn_id);
-		db_execute('ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS external_error varchar(1024) DEFAULT NULL AFTER external_status', true, $rcnn_id);
 		audit_upgrade_event_schema($rcnn_id);
 
 		// Replicate the plugin-owned deduplication state. Core user_log indexes

@@ -333,9 +333,9 @@ function audit_remove_user_log_indexes(mixed $cnn_id = false): bool {
  * audit_setup_table() during installation and audit_check_upgrade()
  * during upgrades.
  *
- * @return void
+ * @return bool False when the columns could not be read or added.
  */
-function audit_setup_syslog_table(): void {
+function audit_setup_syslog_table(): bool {
 	db_execute("CREATE TABLE IF NOT EXISTS `audit_syslog_delivery` (
 		`id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
 		`audit_id` bigint(20) unsigned NOT NULL,
@@ -362,12 +362,29 @@ function audit_setup_syslog_table(): void {
 		ENGINE=InnoDB
 		COMMENT='Remote Syslog delivery queue for audit events'");
 
-	db_execute("ALTER TABLE audit_syslog_delivery
-		ADD COLUMN IF NOT EXISTS node_id varchar(255) NOT NULL DEFAULT 'cacti'
-		AFTER destination_fingerprint");
-	db_execute('ALTER TABLE audit_syslog_delivery
-		ADD COLUMN IF NOT EXISTS poller_id varchar(64) DEFAULT NULL
-		AFTER node_id');
+	$fields = db_fetch_assoc('SHOW COLUMNS FROM audit_syslog_delivery');
+
+	if (!$fields) {
+		return false;
+	}
+
+	$existing = array_column($fields, 'Field');
+
+	if (!in_array('node_id', $existing, true)) {
+		if (!db_execute("ALTER TABLE audit_syslog_delivery
+			ADD COLUMN node_id varchar(255) NOT NULL DEFAULT 'cacti'
+			AFTER destination_fingerprint")) {
+			return false;
+		}
+	}
+
+	if (!in_array('poller_id', $existing, true)) {
+		return db_execute('ALTER TABLE audit_syslog_delivery
+			ADD COLUMN poller_id varchar(64) DEFAULT NULL
+			AFTER node_id');
+	}
+
+	return true;
 }
 
 /**
@@ -383,12 +400,13 @@ function audit_setup_syslog_table(): void {
  *                       against, or false for the local database;
  *                       defaults to false.
  *
- * @return void
+ * @return bool False when the columns could not be read or added.
  */
-function audit_upgrade_event_schema(mixed $rcnn_id = false): void {
-	$remote  = $rcnn_id !== false;
-	$args    = $remote ? [true, $rcnn_id] : [];
+function audit_upgrade_event_schema(mixed $rcnn_id = false): bool {
 	$columns = [
+		'object_data LONGBLOB',
+		"external_status varchar(20) NOT NULL DEFAULT 'unknown' AFTER object_data",
+		'external_error varchar(1024) DEFAULT NULL AFTER external_status',
 		'event_uuid char(36) DEFAULT NULL',
 		'correlation_id char(36) DEFAULT NULL',
 		"event_type varchar(100) NOT NULL DEFAULT 'cacti.request'",
@@ -411,11 +429,20 @@ function audit_upgrade_event_schema(mixed $rcnn_id = false): void {
 		'external_delivered_time datetime(6) DEFAULT NULL'
 	];
 
+	$fields = db_fetch_assoc('SHOW COLUMNS FROM audit_log', true, $rcnn_id);
+
+	if (!$fields) {
+		return false;
+	}
+
+	$existing = array_column($fields, 'Field');
+
 	foreach ($columns as $definition) {
-		call_user_func_array('db_execute', array_merge(
-			['ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS ' . $definition],
-			$args
-		));
+		if (!in_array(explode(' ', $definition, 2)[0], $existing, true)) {
+			if (!db_execute('ALTER TABLE audit_log ADD COLUMN ' . $definition, true, $rcnn_id)) {
+				return false;
+			}
+		}
 	}
 
 	$indexes = [
@@ -427,8 +454,10 @@ function audit_upgrade_event_schema(mixed $rcnn_id = false): void {
 	];
 
 	foreach ($indexes as $name => $definition) {
-		if (!db_index_exists('audit_log', $name, false, $remote ? $rcnn_id : false)) {
-			db_add_index('audit_log', $definition[0], $name, $definition[1], true, $remote ? $rcnn_id : false);
+		if (!db_index_exists('audit_log', $name, false, $rcnn_id)) {
+			db_add_index('audit_log', $definition[0], $name, $definition[1], true, $rcnn_id);
 		}
 	}
+
+	return true;
 }

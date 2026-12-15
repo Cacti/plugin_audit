@@ -31,7 +31,8 @@ beforeEach(function () {
 	$GLOBALS['config']['library_path'] = $GLOBALS['__audit_lib_stub'];
 });
 
-it('runs the schema upgrade and prune on a version drift', function () {
+it('records the new version only after a successful schema check', function (bool $failure) {
+	audit_test_mock_db('db_fetch_assoc', 'SHOW COLUMNS FROM', $failure ? false : [['Field' => 'id']]);
 	$oldSelf             = $_SERVER['PHP_SELF'] ?? null;
 	$_SERVER['PHP_SELF'] = '/plugins.php';
 
@@ -47,6 +48,10 @@ it('runs the schema upgrade and prune on a version drift', function () {
 		audit_check_upgrade();
 	} finally {
 		$GLOBALS['config']['base_path'] = $restore;
+		unlink($base . '/plugins/audit/INFO');
+		rmdir($base . '/plugins/audit');
+		rmdir($base . '/plugins');
+		rmdir($base);
 
 		if ($oldSelf === null) {
 			unset($_SERVER['PHP_SELF']);
@@ -59,5 +64,24 @@ it('runs the schema upgrade and prune on a version drift', function () {
 		return ($call['fn'] ?? '') === 'db_execute_prepared' && stripos($call['sql'] ?? '', 'UPDATE plugin_config') !== false;
 	}));
 
-	expect($updates)->not->toBeEmpty();
+	if ($failure) {
+		expect($updates)->toBeEmpty();
+	} else {
+		expect($updates)->not->toBeEmpty();
+	}
+})->with([false, true]);
+
+it('adds only missing event and delivery columns using portable ALTER syntax', function () {
+	require_once dirname(__DIR__, 2) . '/includes/database.php';
+
+	audit_test_mock_db('db_fetch_assoc', 'SHOW COLUMNS FROM audit_syslog_delivery', [['Field' => 'node_id']]);
+	audit_test_mock_db('db_fetch_assoc', 'SHOW COLUMNS FROM audit_log', [['Field' => 'event_uuid']]);
+
+	audit_setup_syslog_table();
+	audit_upgrade_event_schema();
+
+	$sql = implode("\n", array_column($GLOBALS['__test_db_calls'], 'sql'));
+
+	expect($sql)->not->toContain('ADD COLUMN IF NOT EXISTS', 'ADD COLUMN node_id', 'ADD COLUMN event_uuid');
+	expect($sql)->toContain('ADD COLUMN poller_id', 'ADD COLUMN external_last_attempt');
 });

@@ -2,6 +2,8 @@
 
 --- 2.0 ---
 
+* issue: Restore missing event and syslog delivery columns when upgrading on MySQL 8.
+
 * security: Refuse an external audit log path that is not an absolute path to a `.log` file, holds markup or control characters, or lies inside the Cacti directory outside its `log/` directory, when the settings are saved, before the file is created and before every write, so request text any client submits can no longer be appended to a file the web server executes or serves
 * security: Redact Cacti custom data input values (`value_<field id>`) whose data input field name marks a credential, or whose field cannot be read, and add `pwd`, names ending in `pw`, SNMP read/write strings and private keys to the redacted field names, so such secrets no longer reach Audit Log users, CSV exports, the external log file or remote Syslog
 * security: Resolve the objects named by a bulk action's `selected_items` only when the logged-in user holds the realm of the page, since the config_insert hook runs before Cacti checks the login and realm, and decode them with Cacti's `sanitize_unserialize_selected_items()`, so a denied request can no longer have device, user, group or template details looked up and recorded
