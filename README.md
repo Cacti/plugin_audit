@@ -11,7 +11,8 @@ This README describes the `develop` source branch.
 
 | Code | Plugin version | Minimum Cacti declared in `INFO` | Minimum PHP |
 | --- | --- | --- | --- |
-| [Source branch](https://github.com/Cacti/plugin_audit/blob/develop/INFO) | 2.0 | 1.2.29 | 8.2 |
+| [Source branch](https://github.com/Cacti/plugin_audit/blob/develop/INFO) | 2.0.1 | 1.2.29 | 8.2 |
+| [Published v2.0](https://github.com/Cacti/plugin_audit/releases/tag/v2.0) | 2.0 | 1.2.29 | 8.2 |
 | [Published v1.2](https://github.com/Cacti/plugin_audit/releases/tag/v1.2) | 1.2 | 1.2.20 | Cacti's |
 
 Use the published release’s assets and tagged documentation when installing that
