@@ -102,7 +102,7 @@ it('ships authentication auditing through the 2.0 upgrade path', function () {
 	$info      = parse_ini_file(realpath(__DIR__ . '/../../INFO'), true);
 	$changelog = plugin_test_read_source('CHANGELOG.md');
 
-	expect($info['info']['version'] ?? null)->toBe('2.0');
+	expect(version_compare($info['info']['version'] ?? '0', '2.0', '>='))->toBeTrue();
 	expect($changelog)->toContain('--- 2.0 ---');
 });
 

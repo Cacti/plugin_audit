@@ -21,7 +21,7 @@
 
 [info]
 name = audit
-version = 2.0
+version = 2.0.1
 longname = Audit Plugin for Cacti
 author = The Cacti Group
 email = 
