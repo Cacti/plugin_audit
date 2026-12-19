@@ -342,7 +342,7 @@ jobs:
           ON DUPLICATE KEY UPDATE result = VALUES(result), ip = VALUES(ip);
         "
         cd ${{ github.workspace }}/cacti
-        sudo php plugins/audit/tests/Integration/AuthSqlIntegrationCheck.php
+        sudo php plugins/audit/tests/integration/AuthSqlIntegrationCheck.php
 
         AUTH_INDEX_COUNT=$(mysql -u cactiuser -p'cactiuser' -h 127.0.0.1 cacti -se "
           SELECT COUNT(DISTINCT index_name)
