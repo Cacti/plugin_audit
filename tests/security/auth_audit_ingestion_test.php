@@ -25,7 +25,7 @@ require_once dirname(__DIR__, 2) . '/includes/functions.php';
  * The tests below exercise privileged code paths (settings saves,
  * ingestion setup) that call api_plugin_user_realm_auth(). That helper is
  * declared once, guarded by function_exists(), in
- * tests/Unit/SecurityFunctionsTest.php and reads
+ * tests/unit/security_functions_test.php and reads
  * $GLOBALS['__audit_test_realms']; grant the audit_manage.php realm here
  * so this file's scenarios are treated as an authorized admin regardless
  * of which test file happens to load first.
