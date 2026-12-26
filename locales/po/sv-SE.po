@@ -4,19 +4,7 @@
 # FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
 #
 msgid ""
-msgstr ""
-"Project-Id-Version: \n"
-"Report-Msgid-Bugs-To: developers@cacti.net\n"
-"POT-Creation-Date: 2026-12-10 17:04-0500\n"
-"PO-Revision-Date: 2026-11-25 00:53+0000\n"
-"Last-Translator: Thomas Vincent <balder.infuser.6n@icloud.com>\n"
-"Language-Team: Swedish <https://translate.cacti.net/projects/cacti/audit/sv/>\n"
-"Language: sv-SE\n"
-"MIME-Version: 1.0\n"
-"Content-Type: text/plain; charset=UTF-8\n"
-"Content-Transfer-Encoding: 8bit\n"
-"Plural-Forms: nplurals=2; plural=n != 1;\n"
-"X-Generator: Weblate 5.11.4\n"
+msgstr "Project-Id-Version: \nReport-Msgid-Bugs-To: developers@cacti.net\nPOT-Creation-Date: 2026-12-10 17:04-0500\nPO-Revision-Date: 2026-12-26 12:11+0000\nLast-Translator: Daniel Nylander <daniel@danielnylander.se>\nLanguage-Team: Swedish <https://translate.cacti.net/projects/cacti/audit/sv/>\nLanguage: sv-SE\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=2; plural=n != 1;\nX-Generator: Weblate 5.11.4\n"
 
 #: audit.php
 msgid "Syslog test record was written to the local socket. Receiver storage is unconfirmed."
@@ -373,7 +361,7 @@ msgstr "Autentiseringsgranskning var inte aktiverad. Kör först CLI-underhålls
 #: includes/functions.php
 #, php-format
 msgid "The External Audit Log File Path was not saved: %s"
-msgstr ""
+msgstr "Extern auditloggfilväg har inte sparats: %s"
 
 #: includes/functions.php
 #, php-format
@@ -383,7 +371,7 @@ msgstr "Inställningarna för fjärr-Syslog sparades inte: %s"
 #: setup.php
 #, php-format
 msgid "Audit requires PHP %s or later; this server runs PHP %s."
-msgstr ""
+msgstr "Audit kräver PHP %s eller senare; denna server kör PHP %s."
 
 #: setup.php
 msgid "Audit Log User"
@@ -492,7 +480,7 @@ msgstr "Sökväg till extern granskningsloggfil"
 
 #: setup.php
 msgid "Enter the absolute path to the external audit log file. It must end in .log, and when it is inside the Cacti directory it must be in the Cacti log directory."
-msgstr ""
+msgstr "Ange den absoluta sökvägen till den externa granskningsloggfilen. Sökvägen måste sluta på .log. Om filen finns i Cacti-katalogen måste den ligga i Cactis loggkatalog."
 
 #: setup.php
 msgid "Authentication Auditing"
