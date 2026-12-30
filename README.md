@@ -5,6 +5,11 @@ so administrators can investigate changes and send finalized events to external
 log collection systems. Request completion and operation success are recorded
 separately where an authoritative outcome is available.
 
+A web request without a signed-in user, or by the guest account, is recorded as
+an `anonymous` event with its page, method, address and HTTP status only, about
+60 a minute at most. When the request signs the user in, it is recorded for that
+user.
+
 ## Versions and compatibility
 
 This README describes the `develop` source branch.
