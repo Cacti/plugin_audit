@@ -1364,6 +1364,13 @@ function audit_record_event(string $event_type, array $options = []): int {
  * @return void
  */
 function audit_logout_pre_session_destroy(): void {
+	// The logout page also answers requests without a signed-in user: nobody is signed out.
+	if (audit_request_without_session()) {
+		audit_logout_stash([]);
+
+		return;
+	}
+
 	// Stash the logging-out user identity and request correlation id so the
 	// post-destroy hook can confirm session teardown after $_SESSION is gone.
 	// This runs regardless of the auth-audit switch so the stash is available
@@ -2474,6 +2481,15 @@ function audit_custom_denied(mixed $mode): mixed {
 		return $mode;
 	}
 
+	// The guest account gets the short event, once: here or at the end of the request.
+	if (audit_request_without_session()) {
+		if (!audit_log_valid_event()) {
+			audit_record_sessionless_request(microtime(true));
+		}
+
+		return $mode;
+	}
+
 	$page     = basename($_SERVER['SCRIPT_NAME'] ?? '');
 	$referer  = $_SERVER['HTTP_REFERER'] ?? '';
 	$user_id  = (int) ($_SESSION['sess_user_id'] ?? 0);
@@ -2596,7 +2612,11 @@ function audit_enforce_syslog_settings_request(?array $post = null): void {
 		// Preserve the syslog-specific denied event when syslog fields are
 		// part of the unauthorized save; use a generic audit-configuration
 		// event when only authentication/brute-force fields are present.
-		if ($has_syslog_fields) {
+		// Without a signed-in user, audit_record_sessionless_request() records
+		// the request instead.
+		$signed_in = !audit_request_without_session();
+
+		if ($signed_in && $has_syslog_fields) {
 			audit_record_event('audit.syslog.configuration.denied', [
 				'event_category'    => 'audit',
 				'severity'          => 'warning',
@@ -2605,7 +2625,7 @@ function audit_enforce_syslog_settings_request(?array $post = null): void {
 				'operation_outcome' => 'failure',
 				'outcome_reason'    => 'audit_admin_required'
 			]);
-		} else {
+		} elseif ($signed_in) {
 			audit_record_event('audit.configuration.denied', [
 				'event_category'    => 'audit',
 				'severity'          => 'warning',
@@ -2743,15 +2763,143 @@ function audit_request_selected_items(array $post, string $page): array {
 }
 
 /**
- * Generic request-capture entry point: enforces Audit Settings save
- * protections, then (for otherwise-eligible requests) builds and inserts
- * an in-flight audit_log event from the current page/action/POST data
- * (redacting sensitive fields, resolving bulk-action object details via
- * audit_process_page_data(), and capturing a deferred verifier for
- * requests whose outcome can only be confirmed later). Called from
- * Cacti core's generic page-processing hook near the start of every
- * page request, when this plugin determines the request is worth
- * auditing (via audit_log_valid_event()).
+ * How many requests without a signed-in user are recorded in one clock minute.
+ * Requests handled at the same moment can exceed it slightly.
+ */
+const AUDIT_ANONYMOUS_REQUESTS_PER_MINUTE = 60;
+
+/**
+ * Whether this is a web request without a signed-in user. The guest account
+ * needs no sign-in, so it does not count as one. The config_insert hook runs
+ * before Cacti checks the login, so the user can still be signed in later in
+ * the same request (login form, remember-me cookie or web server
+ * authentication).
+ *
+ * @return bool False for CLI and poller scripts.
+ */
+function audit_request_without_session(): bool {
+	// A script started by a web server can inherit REQUEST_METHOD, so ask PHP.
+	if (($GLOBALS['audit_request_sapi'] ?? PHP_SAPI) === 'cli') {
+		return false;
+	}
+
+	$user_id = (int) ($_SESSION['sess_user_id'] ?? 0);
+
+	return $user_id <= 0 || ((string) read_config_option('guest_user') !== '' && (int) get_guest_account() === $user_id);
+}
+
+/**
+ * The key of Cacti's current database connection in $database_sessions.
+ *
+ * @return string
+ */
+function audit_database_slot(): string {
+	return ($GLOBALS['database_hostname'] ?? '') . ':' . ($GLOBALS['database_port'] ?? '') . ':' . ($GLOBALS['database_default'] ?? '');
+}
+
+/**
+ * Records a request that started without a signed-in user, once Cacti has
+ * decided about the login. A user signed in during the request gets the normal
+ * event. Any other request gets a short one: page, method, address and HTTP
+ * status, without anything the client submitted, and only up to a limit.
+ * Registered as a shutdown function by audit_config_insert().
+ *
+ * @param float       $started_at When the request started, as a Unix timestamp.
+ * @param object|null $connection The database connection of the request.
+ *
+ * @return void
+ *
+ * @global string $action The page's action, reset before it is derived again.
+ */
+function audit_record_sessionless_request(float $started_at, ?object $connection = null): void {
+	global $action;
+
+	// The page footer has closed Cacti's connection: use the one the request had.
+	if ($connection !== null && !isset($GLOBALS['database_sessions'][audit_database_slot()])) {
+		$GLOBALS['database_sessions'][audit_database_slot()] = $connection;
+	}
+
+	if (!audit_request_without_session()) {
+		$action = '';
+		audit_record_request($started_at);
+
+		return;
+	}
+
+	$recorded = (int) db_fetch_cell_prepared("SELECT COUNT(*)
+		FROM audit_log
+		WHERE event_time >= ?
+		AND actor_type = 'anonymous'
+		AND outcome_reason = 'not_signed_in'",
+		[audit_utc_time(floor($started_at / 60) * 60)]);
+
+	if ($recorded >= AUDIT_ANONYMOUS_REQUESTS_PER_MINUTE) {
+		return;
+	}
+
+	if ($recorded === AUDIT_ANONYMOUS_REQUESTS_PER_MINUTE - 1) {
+		cacti_log(sprintf('NOTE: %d requests without a signed-in user were recorded in this minute. More are not recorded until the next minute.', AUDIT_ANONYMOUS_REQUESTS_PER_MINUTE), false, 'AUDIT');
+	}
+
+	$page   = basename($_SERVER['SCRIPT_NAME'] ?? '');
+	$status = http_response_code();
+
+	audit_record_event(audit_event_type_for_request($page, 'none'), [
+		'user_id'           => (int) ($_SESSION['sess_user_id'] ?? 0),
+		'page'              => $page,
+		'action'            => 'none',
+		'event_time'        => audit_utc_time($started_at),
+		'event_category'    => 'configuration',
+		'actor_type'        => 'anonymous',
+		'user_agent'        => '',
+		'target_type'       => preg_replace('/\.php$/', '', $page),
+		'operation_outcome' => 'unknown',
+		'outcome_reason'    => 'not_signed_in',
+		'http_method'       => substr((string) ($_SERVER['REQUEST_METHOD'] ?? ''), 0, 10),
+		'http_status'       => is_int($status) ? $status : 200,
+		'completed_time'    => audit_utc_time(),
+		'duration_ms'       => max(0, (int) round((microtime(true) - $started_at) * 1000))
+	]);
+}
+
+/**
+ * Hook implementation for Cacti's 'config_insert', near the start of every
+ * page request and script: enforces Audit Settings save protections, then
+ * records the request. A web request without a signed-in user is recorded at
+ * its end, by audit_record_sessionless_request().
+ *
+ * @return void
+ */
+function audit_config_insert(): void {
+	$sessionless = audit_request_without_session();
+
+	// Before the save protections, which can end the request.
+	if ($sessionless && audit_event_schema_ready() && audit_log_valid_event()) {
+		register_shutdown_function('audit_record_sessionless_request', microtime(true), $GLOBALS['database_sessions'][audit_database_slot()] ?? null);
+	}
+
+	audit_enforce_syslog_settings_request();
+
+	// The audit_log schema migration runs only on plugins.php/audit.php page
+	// loads, so skip logging (rather than crashing every CLI/poller request)
+	// until the request_status column has been added.
+	if ($sessionless || !audit_event_schema_ready()) {
+		return;
+	}
+
+	audit_record_request();
+}
+
+/**
+ * Builds and inserts an in-flight audit_log event from the current
+ * page/action/POST data (redacting sensitive fields, resolving bulk-action
+ * object details via audit_process_page_data(), and capturing a deferred
+ * verifier for requests whose outcome can only be confirmed later), when
+ * audit_log_valid_event() says the request is worth auditing, or from the
+ * arguments of a CLI script. Called from audit_config_insert(), and from
+ * audit_record_sessionless_request() for a user signed in by the request.
+ *
+ * @param float|null $started_at When the request started, or null for now.
  *
  * @return void
  *
@@ -2762,20 +2910,12 @@ function audit_request_selected_items(array $post, string $page): array {
  *                         resolve the base path when CACTI_PATH_BASE
  *                         isn't already defined.
  */
-function audit_config_insert(): void {
+function audit_record_request(?float $started_at = null): void {
 	global $action, $config;
 
-	audit_enforce_syslog_settings_request();
-
-	// The audit_log schema migration runs only on plugins.php/audit.php page
-	// loads, so skip logging (rather than crashing every CLI/poller request)
-	// until the request_status column has been added.
-	if (!audit_event_schema_ready()) {
-		return;
-	}
+	$started_at ??= microtime(true);
 
 	if (audit_log_valid_event()) {
-		$started_at = microtime(true);
 		// prepare post
 		$post = filter_input_array(INPUT_POST, FILTER_UNSAFE_RAW);
 		$post = is_array($post) ? $post : [];
@@ -2905,7 +3045,6 @@ function audit_config_insert(): void {
 			cacti_log(sprintf('ERROR: Audit Log file \'%s\' is not a regular file or is a symbolic link.', $audit_log), false, 'AUDIT');
 		}
 	} elseif (isset($_SERVER['argv']) && cacti_sizeof($_SERVER['argv'])) {
-		$started_at = microtime(true);
 		$arguments  = audit_redact_cli_arguments($_SERVER['argv']);
 		$page       = basename($arguments[0]);
 		$user_id    = 0;

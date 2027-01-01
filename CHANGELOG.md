@@ -2,6 +2,7 @@
 
 --- 2.0.1 ---
 
+* issue#142: Record a web request without a signed-in user, or by the guest account, as a short anonymous event with its page, method, address and HTTP status, about 60 a minute at most. A request that signs the user in is recorded for that user, and the logout page records a logout only when a user was signed in. Events of signed-in users, CLI scripts and the poller are unchanged
 * issue#134: Restore the missing event and Syslog delivery columns when upgrading on MySQL 8, and keep the old version recorded if the upgrade cannot read or add them so it is retried
 
 --- 2.0 ---

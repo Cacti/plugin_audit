@@ -648,6 +648,9 @@ if (!function_exists('raise_message')) {
 	 * @return void
 	 */
 	function raise_message($id, $text = '', $level = 0) {
+		if (isset($GLOBALS['__test_raise_message'])) {
+			$GLOBALS['__test_raise_message']($id, $text, $level);
+		}
 	}
 }
 

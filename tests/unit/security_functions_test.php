@@ -228,7 +228,7 @@ it('redacts credential-like field names the keyword list used to miss', function
 	expect(audit_redact_sensitive_data([$name => 'hunter2']))->toBe([$name => '[REDACTED]']);
 })->with(['pwd', 'dbpw', 'db_pw', 'snmp_readstring', 'snmp_writestring', 'privkey', 'ssh_priv_key']);
 
-// An unauthenticated POST can carry many value_<id> fields; they must not each cost a query.
+// A POST can carry many value_<id> fields; they must not each cost a query.
 it('looks up every custom data input value in one bounded query', function () {
 	audit_test_reset_db_mocks();
 	audit_test_mock_db('db_fetch_assoc_prepared', 'FROM data_input_fields', []);
@@ -365,7 +365,8 @@ it('marks the request event failed instead of creating a refused external log fi
 	audit_test_reset_db_mocks();
 	require_once dirname(__DIR__, 2) . '/setup.php';
 
-	$_SERVER['SCRIPT_NAME'] = '/plugins.php';
+	$_SERVER['SCRIPT_NAME']   = '/plugins.php';
+	$_SESSION['sess_user_id'] = 1;
 	audit_test_set_request(['mode' => 'enable']);
 	audit_test_set_config_option('audit_enabled', 'on');
 	audit_test_set_config_option('audit_log_external', 'on');
@@ -383,6 +384,7 @@ it('marks the request event failed instead of creating a refused external log fi
 				? audit_external_log_path_error($path)
 				: 'Destination is not a regular file or is a symbolic link.');
 	} finally {
+		unset($_SESSION['sess_user_id']);
 		audit_test_set_request([]);
 		$_SERVER['SCRIPT_NAME'] = '/index.php';
 	}
